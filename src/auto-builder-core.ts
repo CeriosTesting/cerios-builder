@@ -430,6 +430,12 @@ function deepEqualsBuiltIn(a: object, b: object, seen: WeakMap<object, unknown>)
  * `RangeError`. Functions are not traversed: walking into a function would freeze its
  * `prototype`, which may be an object the caller does not own.
  *
+ * The keys and values of a `Map` and the values of a `Set` are traversed too. They are not
+ * properties, so the property walk alone left every object stored in one fully mutable. The
+ * collection itself can only be frozen as an object: `map.set()` and `set.add()` keep working
+ * on a frozen `Map` or `Set`, because their entries live in internal slots that
+ * `Object.freeze` does not cover.
+ *
  * Typed arrays and `DataView`s are left as they are: JavaScript refuses to freeze or seal a
  * view that has elements (`TypeError: Cannot freeze array buffer views with elements`).
  *
@@ -440,6 +446,17 @@ export function deepHarden<V>(obj: V, mode: "freeze" | "seal", seen: WeakSet<obj
 		return obj;
 	}
 	seen.add(obj);
+
+	if (obj instanceof Map) {
+		for (const [key, value] of obj) {
+			deepHarden(key, mode, seen);
+			deepHarden(value, mode, seen);
+		}
+	} else if (obj instanceof Set) {
+		for (const value of obj) {
+			deepHarden(value, mode, seen);
+		}
+	}
 
 	for (const key of Object.getOwnPropertyNames(obj)) {
 		const descriptor = Object.getOwnPropertyDescriptor(obj, key);

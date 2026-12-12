@@ -119,3 +119,79 @@ describe("builders with awkward data", () => {
 		expect(() => BagBuilder.create().cyclic(cyclic).buildDeepFrozen()).not.toThrow();
 	});
 });
+
+// A Map's and a Set's entries are not properties, so the property walk alone never reached
+// the objects stored in them: they stayed fully mutable after a deep freeze.
+describe("deepHarden - Map and Set contents", () => {
+	it("freezes the values of a Map", () => {
+		const inner = { price: 1 };
+		deepHarden({ byId: new Map([["a", inner]]) }, "freeze");
+
+		expect(Object.isFrozen(inner)).toBe(true);
+	});
+
+	it("freezes object keys of a Map", () => {
+		const key = { id: 1 };
+		deepHarden(new Map([[key, "value"]]), "freeze");
+
+		expect(Object.isFrozen(key)).toBe(true);
+	});
+
+	it("freezes the values of a Set", () => {
+		const inner = { name: "x" };
+		deepHarden({ featured: new Set([inner]) }, "freeze");
+
+		expect(Object.isFrozen(inner)).toBe(true);
+	});
+
+	it("freezes objects nested deeper inside a Map value", () => {
+		const leaf = { n: 1 };
+		deepHarden(new Map([["a", { list: [leaf] }]]), "freeze");
+
+		expect(Object.isFrozen(leaf)).toBe(true);
+	});
+
+	it("seals the contents of a Map and a Set", () => {
+		const inMap = { price: 1 };
+		const inSet = { name: "x" };
+		deepHarden({ byId: new Map([["a", inMap]]), featured: new Set([inSet]) }, "seal");
+
+		expect(Object.isSealed(inMap)).toBe(true);
+		expect(Object.isSealed(inSet)).toBe(true);
+		expect(Object.isFrozen(inMap)).toBe(false);
+	});
+
+	it("terminates on a Map that contains itself", () => {
+		const cyclic = new Map<string, unknown>();
+		cyclic.set("self", cyclic);
+
+		expect(() => deepHarden(cyclic, "freeze")).not.toThrow();
+		expect(Object.isFrozen(cyclic)).toBe(true);
+	});
+
+	it("freezes Map and Set contents through buildDeepFrozen()", () => {
+		const built = BagBuilder.create()
+			.lookup(new Map([["a", 1]]))
+			.cyclic({ byId: new Map([["a", { price: 1 }]]), featured: new Set([{ name: "x" }]) })
+			.buildDeepFrozen() as { cyclic: { byId: Map<string, { price: number }>; featured: Set<{ name: string }> } };
+
+		const inMap = built.cyclic.byId.get("a");
+		const [inSet] = [...built.cyclic.featured];
+
+		expect(Object.isFrozen(inMap)).toBe(true);
+		expect(Object.isFrozen(inSet)).toBe(true);
+		expect(() => {
+			(inMap as { price: number }).price = 999;
+		}).toThrow(TypeError);
+	});
+
+	it("leaves the builder's own state mutable after a deep-frozen build", () => {
+		const builder = BagBuilder.create().cyclic({ byId: new Map([["a", { price: 1 }]]) });
+		builder.buildDeepFrozen();
+
+		const again = builder.build() as { cyclic: { byId: Map<string, { price: number }> } };
+		const inMap = again.cyclic.byId.get("a");
+
+		expect(Object.isFrozen(inMap)).toBe(false);
+	});
+});

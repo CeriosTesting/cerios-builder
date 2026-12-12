@@ -385,6 +385,8 @@ Each validating build variant also has frozen and sealed versions:
 
 Use **deep frozen** for configuration objects and snapshots, **deep sealed** for fixed schemas with mutable values, and the shallow variants when nested objects should stay flexible. All of them validate first and return a fresh copy — the builder itself is never frozen.
 
+The deep variants reach every nested object, including the keys and values of a `Map` and the values of a `Set`. Two things JavaScript itself does not allow to be frozen or sealed: the entries of a `Map` or `Set` (`map.set()` and `set.add()` keep working on a frozen collection), and typed arrays such as `Buffer` or `Uint8Array`, which are left as they are.
+
 ## 💬 Understanding Error Messages
 
 Errors come in two kinds: **in your editor**, while you write the code, and **when the code runs**. Here is what each one means and how to fix it.
