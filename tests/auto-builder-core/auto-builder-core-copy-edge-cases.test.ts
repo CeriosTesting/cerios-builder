@@ -296,6 +296,7 @@ describe("Path for types that only look like a built-in", () => {
 		ids: FutureTypedArray;
 		tags: ReadonlyArray<string>;
 		pair: readonly [string, number];
+		lines: ReadonlyArray<{ sku: string }>;
 	}
 
 	it("still offers the nested paths of a type with name and message, or with buffer fields", () => {
@@ -313,11 +314,26 @@ describe("Path for types that only look like a built-in", () => {
 		expectTypeOf<"ids.buffer.byteLength">().not.toExtend<Path<Page>>();
 	});
 
-	it("stops at a read-only array and a read-only tuple, as at any array", () => {
+	it("follows a read-only array or tuple into its elements, as it always did", () => {
 		expectTypeOf<"tags">().toExtend<Path<Page>>();
-		expectTypeOf<"tags.length">().not.toExtend<Path<Page>>();
-		expectTypeOf<"pair">().toExtend<Path<Page>>();
-		expectTypeOf<"pair.length">().not.toExtend<Path<Page>>();
+		expectTypeOf<"pair.0">().toExtend<Path<Page>>();
+		expectTypeOf<"lines.0.sku">().toExtend<Path<Page>>();
+
+		const config = { retry: { delays: [100, 200] }, hosts: [{ url: "a" }] } as const;
+		expectTypeOf<"retry.delays.0">().toExtend<Path<typeof config>>();
+		expectTypeOf<"hosts.0.url">().toExtend<Path<typeof config>>();
+	});
+
+	it("checks a path into a read-only array element at runtime", () => {
+		class PageBuilder extends CeriosAutoBuilder<Page>() {
+			constructor() {
+				super({}, { requiredFields: ["lines.0.sku"] });
+			}
+		}
+		expect(() => new PageBuilder().lines([]).buildWithoutCompileTimeValidation()).toThrow(
+			"Missing required fields: lines.0.sku",
+		);
+		expect(new PageBuilder().lines([{ sku: "A1" }]).buildWithoutCompileTimeValidation().lines[0]?.sku).toBe("A1");
 	});
 
 	it("accepts such a path as a runtime required field", () => {
@@ -329,5 +345,134 @@ describe("Path for types that only look like a built-in", () => {
 		const alert: Alert = { name: "n", message: "m", meta: { severity: "high" } };
 
 		expect(new PageBuilder().alert(alert).buildWithoutCompileTimeValidation().alert.meta.severity).toBe("high");
+	});
+});
+
+describe("a builder seeded with an instance that copies itself through builderClone", () => {
+	class Money {
+		#cents: number;
+
+		constructor(data?: { cents?: number }) {
+			this.#cents = data?.cents ?? 0;
+		}
+
+		get cents(): number {
+			return this.#cents;
+		}
+
+		[builderClone](): Money {
+			return new Money({ cents: this.#cents });
+		}
+	}
+
+	class MoneyBuilder extends CeriosClassAutoBuilder(Money) {}
+
+	it("builds from the copy the method made, private state included", () => {
+		const money = new Money({ cents: 500 });
+
+		expect(MoneyBuilder.from(money).build().cents).toBe(500);
+		expect(new MoneyBuilder(money).buildUnsafe().cents).toBe(500);
+		expect(MoneyBuilder.from(money).buildPartial().cents).toBe(500);
+		expect(MoneyBuilder.from(money).build()).not.toBe(money);
+	});
+
+	it("does the same for a Map subclass", () => {
+		class Registry extends Map<string, number> {
+			[builderClone](): Registry {
+				return new Registry(this);
+			}
+		}
+		class Holder extends CeriosAutoBuilder<Registry>() {}
+
+		const registry = new Registry([["a", 1]]);
+		const built = Holder.from(registry).buildUnsafe();
+
+		expect(built).toBeInstanceOf(Registry);
+		expect(built).not.toBe(registry);
+		expect(built.get("a")).toBe(1);
+	});
+});
+
+describe("a class re-parented above its direct parent after it was copied", () => {
+	class Holder extends CeriosAutoBuilder<{ value: object }>() {}
+
+	it("is copied as what its prototype chain makes it now", () => {
+		class Base {}
+		class Stamp extends Base {}
+		new Holder().value(new Stamp()).build();
+
+		Object.setPrototypeOf(Base.prototype, Date.prototype);
+		const stamp = new Date(5);
+		Object.setPrototypeOf(stamp, Stamp.prototype);
+		const built = new Holder().value(stamp).build().value as Date;
+
+		expect(built).toBeInstanceOf(Date);
+		expect(built.getTime()).toBe(5);
+	});
+});
+
+describe("a seed that is a proxy whose has trap throws for unknown keys", () => {
+	it("is copied like any object", () => {
+		const target = { a: { b: 1 } };
+		const strict = new Proxy(target, {
+			has(object, key): boolean {
+				if (!(key in object)) {
+					throw new Error(`unknown key ${String(key)}`);
+				}
+				return true;
+			},
+		});
+		class Builder extends CeriosAutoBuilder<{ a: { b: number } }>() {}
+
+		const built = new Builder(strict).buildUnsafe();
+
+		expect(built).toEqual({ a: { b: 1 } });
+		expect(built.a).not.toBe(target.a);
+	});
+});
+
+describe("buildDeepFrozen() and a value under a non-enumerable symbol", () => {
+	it("leaves it alone, as internal bookkeeping", () => {
+		const hidden = Symbol("hidden");
+		const bookkeeping = { listeners: [] as string[] };
+		class Widget {
+			name?: string;
+
+			constructor(data: Partial<Widget> = {}) {
+				Object.defineProperty(this, hidden, { value: bookkeeping, enumerable: false });
+				this.name = data.name;
+			}
+		}
+		class WidgetBuilder extends CeriosClassAutoBuilder(Widget) {}
+
+		const built = new WidgetBuilder().name("w").buildDeepFrozen();
+
+		expect(Object.isFrozen(built)).toBe(true);
+		expect(Object.isFrozen(bookkeeping)).toBe(false);
+	});
+});
+
+describe("a class that extends a typed array or ArrayBuffer", () => {
+	class Holder extends CeriosAutoBuilder<{ bytes: Uint8Array; buffer: ArrayBuffer }>() {}
+
+	it("keeps its class, and its fields get their initial values again", () => {
+		class Tagged extends Uint8Array {
+			tag = "default";
+		}
+		class TaggedBuffer extends ArrayBuffer {
+			tag = "default";
+		}
+		const bytes = new Tagged([1, 2]);
+		bytes.tag = "changed";
+		const buffer = new TaggedBuffer(2);
+		buffer.tag = "changed";
+
+		const built = new Holder().bytes(bytes).buffer(buffer).build();
+
+		expect(built.bytes).toBeInstanceOf(Tagged);
+		expect([...built.bytes]).toEqual([1, 2]);
+		expect((built.bytes as Tagged).tag).toBe("default");
+		expect(built.buffer).toBeInstanceOf(TaggedBuffer);
+		expect((built.buffer as TaggedBuffer).tag).toBe("default");
 	});
 });

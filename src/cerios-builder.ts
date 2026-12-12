@@ -292,7 +292,8 @@ export type BuilderComposerFromFactory<F extends (...args: never[]) => unknown> 
  * Helper type to represent a path through an object structure
  * Handles optional properties by unwrapping them with NonNullable
  *
- * A path stops at an array, at a built-in value ({@link PathLeaf}), at a type that is already
+ * A path stops at a mutable array (a read-only array or tuple is walked into, so
+ * `"lines.0.sku"` works), at a built-in value ({@link PathLeaf}), at a type that is already
  * on the path (a self-reference such as `parent?: Category`), and at {@link MaxPathDepth}
  * levels. Without the last two, a self-referencing type recursed without end and the builder
  * class failed to compile with TS2589.
@@ -302,7 +303,7 @@ export type BuilderComposerFromFactory<F extends (...args: never[]) => unknown> 
  */
 type PathImpl<T, Seen extends unknown[] = [T], K extends keyof T = keyof T> = K extends string | number
 	? NonNullable<T[K]> extends object
-		? NonNullable<T[K]> extends ReadonlyArray<unknown> | PathLeaf
+		? NonNullable<T[K]> extends Array<unknown> | PathLeaf
 			? K
 			: Seen["length"] extends MaxPathDepth
 				? K

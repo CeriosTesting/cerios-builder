@@ -234,16 +234,26 @@ export function deepClone<V>(obj: V, visited?: WeakMap<object, unknown>): V {
 	if (existing !== undefined) {
 		return existing as V;
 	}
+	return copyObject(obj, seen, true) as V;
+}
 
+/**
+ * The object half of `deepClone`.
+ *
+ * @param askOwnMethod - Whether the value's {@link builderClone} method is used. Only
+ * `deepCloneState` passes `false`, for a root whose method returned the root itself.
+ * @internal
+ */
+function copyObject(obj: object, seen: WeakMap<object, unknown>, askOwnMethod: boolean): object {
 	// First, so a class's own copy method also wins when the class extends a built-in.
-	const whole = cloneWithoutWalking(obj, seen);
+	const whole = cloneWithoutWalking(obj, seen, askOwnMethod);
 	if (whole !== null) {
 		seen.set(obj, whole.copy);
-		return whole.copy as V;
+		return whole.copy;
 	}
 
 	if (Array.isArray(obj)) {
-		return cloneArray(obj, seen) as unknown as V;
+		return cloneArray(obj, seen);
 	}
 	if (obj instanceof Map) {
 		const cloned = new Map<unknown, unknown>();
@@ -251,7 +261,7 @@ export function deepClone<V>(obj: V, visited?: WeakMap<object, unknown>): V {
 		for (const [key, value] of obj) {
 			cloned.set(deepClone(key, seen), deepClone(value, seen));
 		}
-		return asSubclassOf(cloned, obj, seen) as unknown as V;
+		return asSubclassOf(cloned, obj, seen);
 	}
 	if (obj instanceof Set) {
 		const cloned = new Set<unknown>();
@@ -259,29 +269,55 @@ export function deepClone<V>(obj: V, visited?: WeakMap<object, unknown>): V {
 		for (const value of obj) {
 			cloned.add(deepClone(value, seen));
 		}
-		return asSubclassOf(cloned, obj, seen) as unknown as V;
+		return asSubclassOf(cloned, obj, seen);
 	}
 
-	return cloneObject(obj, seen) as V;
+	return cloneObject(obj, seen);
 }
 
 /**
  * Copies the state a builder holds, or is seeded with: the object whose properties are the
  * values being built.
  *
- * Like `deepClone`, except that the object itself is always copied property by property. A
- * class may say how its instances are copied (see {@link builderClone}) and may hand back the
- * instance itself. That is right for a value inside the state, but the state has to be the
- * builder's own object: `Builder.from(instance)` would otherwise build from, and deep-freeze
- * through, the caller's instance.
+ * Like `deepClone`, with one difference for the object itself. A class may say how its
+ * instances are copied (see {@link builderClone}), and may hand back the instance itself.
+ * That is right for a value inside the state, but the state has to be the builder's own
+ * object: `Builder.from(instance)` would otherwise build from, and deep-freeze through, the
+ * caller's instance. So when the method returns the instance itself, the instance is copied
+ * the way it would be without the method. A copy the method makes is used as it is: it is
+ * the only way to copy a class that keeps its state in `#private` fields.
  *
  * @internal
  */
 export function deepCloneState<V>(state: V): V {
-	if (state !== null && typeof state === "object" && builderClone in state) {
-		return cloneObject(state, new WeakMap()) as V;
+	if (state === null || typeof state !== "object") {
+		return state;
 	}
-	return deepClone(state);
+	return cloneStateForConstructor(state).data;
+}
+
+/**
+ * `deepCloneState`, also reporting whether the copy is an ordinary object: one made by
+ * copying fields onto a fresh object, so it has no `#private` state and no internal slots.
+ * A copy a class's own method made, an array, a `Map`, a `Set` and the copy of any other
+ * built-in are not. The class builder only observes an ordinary object through a `Proxy`:
+ * a method or getter that uses private state or internal slots throws when `this` is a
+ * proxy.
+ * @internal
+ */
+export function cloneStateForConstructor<V extends object>(state: V): { data: V; isOrdinaryObject: boolean } {
+	const own = cloneWithOwnMethod(state);
+	if (own !== null && own !== state) {
+		return { data: own as V, isOrdinaryObject: false };
+	}
+	const data = copyObject(state, new WeakMap(), false);
+	const prototype = Object.getPrototypeOf(data) as object | null;
+	const isOrdinaryObject =
+		(prototype === null || isOrdinaryPrototype(prototype)) &&
+		!Array.isArray(data) &&
+		!(data instanceof Map) &&
+		!(data instanceof Set);
+	return { data: data as V, isOrdinaryObject };
 }
 
 /**
@@ -442,7 +478,7 @@ const UNCOPYABLE_GLOBALS: ReadonlyArray<string> = [
  * a class that goes away is not kept alive by it.
  * @internal
  */
-const WALKABLE_PROTOTYPES = new WeakMap<object, object | null>();
+const WALKABLE_PROTOTYPES = new WeakMap<object, ReadonlyArray<object>>();
 
 /**
  * Whether the value is an instance of the global class with that name, when the runtime
@@ -453,15 +489,6 @@ function isInstanceOfGlobal(obj: object, name: string): boolean {
 	const ctor = (globalThis as Record<string, unknown>)[name];
 	return typeof ctor === "function" && obj instanceof ctor;
 }
-
-/**
- * Getters the class builder put on an object to see which values a target constructor reads,
- * and could not take off again because the constructor froze or sealed that object. Each
- * stands in for a plain data property, so the deep freeze and deep seal read through it
- * instead of skipping it like any other getter.
- * @internal
- */
-export const LEFTOVER_GETTERS = new WeakSet<object>();
 
 /**
  * Values the copy hands back as they are instead of copying: the built-ins that cannot be
@@ -477,7 +504,8 @@ const SHARED_VALUES = new WeakSet<object>();
  *
  * - `in` before the read: reading the property straight away runs a Proxy's `get` trap, and a
  *   strict proxy throws on a key it does not know, while a catch-all mock returns a function
- *   for every key.
+ *   for every key. A proxy whose `has` trap throws for a key it does not know is taken to
+ *   have no method.
  * - A result that is not an object is ignored, and the value is copied the usual way. A
  *   copy of an object is an object; anything else is a mock answering for a method it does
  *   not have, or a forgotten `return`.
@@ -486,7 +514,7 @@ const SHARED_VALUES = new WeakSet<object>();
  * @internal
  */
 function cloneWithOwnMethod(obj: object): object | null {
-	if (!(builderClone in obj)) {
+	if (!hasOwnMethodKey(obj)) {
 		return null;
 	}
 	const ownMethod = (obj as { [builderClone]?: unknown })[builderClone];
@@ -504,12 +532,25 @@ function cloneWithOwnMethod(obj: object): object | null {
 }
 
 /**
+ * Whether the value has a {@link builderClone} key, own or inherited. A Proxy's `has` trap
+ * runs here, and one that throws for a key it does not know counts as "no".
+ * @internal
+ */
+function hasOwnMethodKey(obj: object): boolean {
+	try {
+		return builderClone in obj;
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Prototypes of classes already found not to be one of the built-ins that cannot be copied,
  * so the deep freeze and deep seal do not run that series of checks for every instance. Kept
  * apart from {@link WALKABLE_PROTOTYPES}: a `Date` belongs here, and not there.
  * @internal
  */
-const HARDENABLE_PROTOTYPES = new WeakMap<object, object | null>();
+const HARDENABLE_PROTOTYPES = new WeakMap<object, ReadonlyArray<object>>();
 
 /**
  * Whether the deep freeze and deep seal skip this value, contents included.
@@ -535,7 +576,7 @@ function isLeftUnhardened(obj: object): boolean {
 		return true;
 	}
 	// The answer depends on the prototype chain only, so it holds for the whole class.
-	HARDENABLE_PROTOTYPES.set(prototype, Object.getPrototypeOf(prototype) as object | null);
+	remember(HARDENABLE_PROTOTYPES, prototype);
 	return false;
 }
 
@@ -554,15 +595,39 @@ function isOrdinaryPrototype(prototype: object): boolean {
 }
 
 /**
- * Whether the prototype was remembered, and still extends what it extended then. A class's
- * place in a prototype chain decides which built-in its instances are, and that chain can be
- * changed after the fact (`Object.setPrototypeOf(Legacy.prototype, Date.prototype)`). A
- * remembered answer is only used while the class's parent is the same.
+ * Remembers an answer about a class, together with the prototypes it extends at this moment.
  * @internal
  */
-function isRemembered(remembered: WeakMap<object, object | null>, prototype: object): boolean {
-	// `undefined` when absent, and a parent is never `undefined`.
-	return remembered.get(prototype) === (Object.getPrototypeOf(prototype) as object | null);
+function remember(remembered: WeakMap<object, ReadonlyArray<object>>, prototype: object): void {
+	const ancestors: object[] = [];
+	for (let ancestor = Object.getPrototypeOf(prototype) as object | null; ancestor !== null;) {
+		ancestors.push(ancestor);
+		ancestor = Object.getPrototypeOf(ancestor) as object | null;
+	}
+	remembered.set(prototype, ancestors);
+}
+
+/**
+ * Whether the prototype was remembered, and still extends what it extended then. A class's
+ * place in a prototype chain decides which built-in its instances are, and that chain can be
+ * changed after the fact, at any level (`Object.setPrototypeOf(Base.prototype,
+ * Date.prototype)` turns every subclass of `Base` into a `Date` subclass). A remembered
+ * answer is only used while every prototype above the class is the same.
+ * @internal
+ */
+function isRemembered(remembered: WeakMap<object, ReadonlyArray<object>>, prototype: object): boolean {
+	const ancestors = remembered.get(prototype);
+	if (ancestors === undefined) {
+		return false;
+	}
+	let current = Object.getPrototypeOf(prototype) as object | null;
+	for (const ancestor of ancestors) {
+		if (current !== ancestor) {
+			return false;
+		}
+		current = Object.getPrototypeOf(current) as object | null;
+	}
+	return current === null;
 }
 
 /**
@@ -574,8 +639,12 @@ function isRemembered(remembered: WeakMap<object, object | null>, prototype: obj
  * @returns The copy wrapped in an object, or `null` when the value is to be walked as usual.
  * @internal
  */
-function cloneWithoutWalking(obj: object, seen: WeakMap<object, unknown>): { copy: object } | null {
-	const own = cloneWithOwnMethod(obj);
+function cloneWithoutWalking(
+	obj: object,
+	seen: WeakMap<object, unknown>,
+	askOwnMethod: boolean,
+): { copy: object } | null {
+	const own = askOwnMethod ? cloneWithOwnMethod(obj) : null;
 	if (own !== null) {
 		return { copy: own };
 	}
@@ -595,7 +664,7 @@ function cloneWithoutWalking(obj: object, seen: WeakMap<object, unknown>): { cop
 		// None of the checks matched, and each looks at the prototype chain only, so the
 		// answer holds for every instance of this class. Remembering it keeps a list of a
 		// thousand `Order` instances from running the whole series a thousand times.
-		WALKABLE_PROTOTYPES.set(prototype, Object.getPrototypeOf(prototype) as object | null);
+		remember(WALKABLE_PROTOTYPES, prototype);
 		return null;
 	}
 	if (builtIn !== obj) {
@@ -787,33 +856,25 @@ export function deepHarden<V>(obj: V, mode: "freeze" | "seal", seen: WeakSet<obj
 }
 
 /**
- * Whether the getter is one the class builder left behind; see {@link LEFTOVER_GETTERS}.
- * @internal
- */
-function isLeftoverGetter(getter: unknown): boolean {
-	return typeof getter === "function" && LEFTOVER_GETTERS.has(getter);
-}
-
-/**
- * The property half of `deepHarden`: hardens the value of every own property, symbol-keyed
- * ones included - a symbol-keyed value is part of what was built.
+ * The property half of `deepHarden`: hardens the value of every own string-keyed property,
+ * and of every own enumerable symbol-keyed one - a symbol-keyed value is part of what was
+ * built. A non-enumerable symbol is left alone: that is how a class or runtime hides its
+ * internal bookkeeping, which is not part of the data.
  *
- * A getter is left alone, because reading one could run arbitrary user code. The one
- * exception is a getter the class builder left behind (see {@link LEFTOVER_GETTERS}), which
- * stands in for a plain property.
+ * A getter is left alone, because reading one could run arbitrary user code.
  * @internal
  */
 function hardenOwnValues(obj: object, mode: "freeze" | "seal", seen: WeakSet<object>): void {
-	for (const key of Reflect.ownKeys(obj)) {
-		const descriptor = Object.getOwnPropertyDescriptor(obj, key);
-		if (descriptor === undefined) {
-			continue;
+	const keys: Array<string | symbol> = Object.getOwnPropertyNames(obj);
+	for (const symbol of Object.getOwnPropertySymbols(obj)) {
+		if (isEnumerableKey(obj, symbol)) {
+			keys.push(symbol);
 		}
-		if ("value" in descriptor) {
+	}
+	for (const key of keys) {
+		const descriptor = Object.getOwnPropertyDescriptor(obj, key);
+		if (descriptor !== undefined && "value" in descriptor) {
 			deepHarden(descriptor.value, mode, seen);
-			// oxlint-disable-next-line typescript/unbound-method -- only compared, never called detached
-		} else if (isLeftoverGetter(descriptor.get)) {
-			deepHarden((obj as Record<PropertyKey, unknown>)[key], mode, seen);
 		}
 	}
 }

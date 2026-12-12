@@ -236,10 +236,10 @@ describe("CeriosClassAutoBuilder - what the target constructor may do with its i
 	});
 });
 
-// The builder sees which values a constructor reads by putting accessors on the data object
-// while the constructor runs, and takes them off again afterwards. A constructor that freezes
-// or seals that object, or copies its property descriptors, makes some of them permanent.
-// The class is still constructed exactly once, and what it built behaves as it did before.
+// The builder sees which values a constructor reads by handing it a Proxy of a private copy of
+// the data. Everything but reading goes straight to the copy, so whatever the constructor does
+// with it - freeze, seal, write, copy descriptors, keep it - behaves as with plain data, and the
+// class is constructed exactly once.
 describe("target constructor that keeps the data object", () => {
 	/** The value-object pattern: the constructor freezes its props and keeps them. */
 	class Money {
@@ -460,5 +460,190 @@ describe("target constructor that keeps the data object", () => {
 			configurable: true,
 		});
 		expect(built.name).toBe("a");
+	});
+
+	it("keeps the data object itself, with plain properties, when the constructor stores it as its own property", () => {
+		const built = money();
+
+		expect(Object.getOwnPropertyDescriptor(built.props, "amount")).toEqual({
+			value: 5,
+			writable: false,
+			enumerable: true,
+			configurable: false,
+		});
+		expect(structuredClone(built.props)).toEqual({ amount: 5, currency: "EUR", tags: ["a"] });
+	});
+
+	it("gives every descriptor copy its own value", () => {
+		class Draft {
+			readonly draft: { name?: string };
+			readonly original: Readonly<{ name?: string }>;
+			name!: string;
+
+			constructor(data: Partial<Draft> = {}) {
+				this.draft = Object.defineProperties({}, Object.getOwnPropertyDescriptors(data));
+				this.original = Object.freeze(data);
+			}
+		}
+		class DraftBuilder extends CeriosClassAutoBuilder(Draft) {}
+
+		const built = new DraftBuilder().name("a").build();
+		built.draft.name = "changed";
+
+		expect(built.original.name).toBe("a");
+		expect(built.draft.name).toBe("changed");
+	});
+
+	it("refuses a write through an object layered over frozen data", () => {
+		class Layer {
+			readonly base: Readonly<{ name?: string }>;
+			readonly overlay: { name?: string };
+			name!: string;
+
+			constructor(data: Partial<Layer> = {}) {
+				this.base = Object.freeze(data);
+				this.overlay = Object.create(this.base) as { name?: string };
+			}
+		}
+		class LayerBuilder extends CeriosClassAutoBuilder(Layer) {}
+
+		const built = new LayerBuilder().name("a").build();
+
+		expect(() => {
+			built.overlay.name = "x";
+		}).toThrow(TypeError);
+		expect(built.base.name).toBe("a");
+	});
+
+	it("lets the class write to data it sealed, in the constructor and afterwards", () => {
+		class Counter {
+			readonly state: { count?: number };
+			count!: number;
+
+			constructor(data: Partial<Counter> = {}) {
+				this.state = Object.seal(data);
+			}
+
+			increment(): number {
+				this.state.count = (this.state.count ?? 0) + 1;
+				return this.state.count;
+			}
+		}
+		class CounterBuilder extends CeriosClassAutoBuilder(Counter) {}
+
+		class Trimmed {
+			name: string;
+
+			constructor(data: Partial<Trimmed> = {}) {
+				Object.seal(data);
+				data.name = (data.name ?? "").trim();
+				this.name = data.name;
+			}
+		}
+		class TrimmedBuilder extends CeriosClassAutoBuilder(Trimmed) {}
+
+		expect(new CounterBuilder().count(1).build().increment()).toBe(2);
+		expect(new TrimmedBuilder().name(" x ").build().name).toBe("x");
+	});
+
+	it("leaves a deep-sealed descriptor copy writable", () => {
+		const built = new SnapshotBuilder().name("a").nested({ value: 1 }).buildDeepSealed();
+
+		(built.state as { name?: string }).name = "b";
+
+		expect(built.state.name).toBe("b");
+	});
+
+	it("deep-freezes a value that is only reachable through a getter over a descriptor copy", () => {
+		class Wrapped {
+			readonly state: { inner?: { v: number } };
+
+			constructor(data: { inner?: { v: number } } = {}) {
+				this.state = Object.create(Object.prototype, Object.getOwnPropertyDescriptors(data)) as Wrapped["state"];
+			}
+
+			get inner(): { v: number } | undefined {
+				return this.state.inner;
+			}
+
+			set inner(value: { v: number } | undefined) {
+				this.state.inner = value;
+			}
+		}
+		class WrappedBuilder extends CeriosClassAutoBuilder(Wrapped) {}
+
+		const built = new WrappedBuilder().inner({ v: 1 }).buildDeepFrozen();
+
+		expect(Object.isFrozen(built.inner)).toBe(true);
+	});
+
+	it("lets a write to frozen data be ignored in non-strict code, as JavaScript does", () => {
+		// A function made with `new Function` is not strict: a write to a frozen property is
+		// ignored there instead of throwing.
+		// oxlint-disable-next-line typescript/no-implied-eval -- the only way to write non-strict code in a module
+		const Legacy = new Function(
+			"data",
+			"data = data || {}; Object.freeze(data); data.name = 'ignored'; this.name = data.name;",
+		) as new (data?: { name?: string }) => { name: string };
+		class LegacyBuilder extends CeriosClassAutoBuilder(Legacy) {}
+
+		expect(new LegacyBuilder().name("n").build().name).toBe("n");
+	});
+});
+
+describe("target constructor that keeps the data object elsewhere, or copies it", () => {
+	it("keeps a proxy of the data where the constructor stored it inside another value", () => {
+		class History {
+			readonly entries: Array<Partial<History>>;
+			name!: string;
+
+			constructor(data: Partial<History> = {}) {
+				this.entries = [data];
+			}
+		}
+		class HistoryBuilder extends CeriosClassAutoBuilder(History) {}
+
+		const built = new HistoryBuilder().name("a").build();
+		const [entry] = built.entries;
+
+		expect(entry).toEqual({ name: "a" });
+		expect(() => structuredClone(entry)).toThrow(/could not be cloned/);
+		expect(structuredClone({ ...entry })).toEqual({ name: "a" });
+	});
+
+	it("constructs a class that copies its data with structuredClone a second time on its first build only", () => {
+		class Cloning {
+			static constructed = 0;
+			name!: string;
+
+			constructor(data: Partial<Cloning> = {}) {
+				Cloning.constructed++;
+				Object.assign(this, structuredClone(data));
+			}
+		}
+		class CloningBuilder extends CeriosClassAutoBuilder(Cloning) {}
+
+		const first = new CloningBuilder().name("a").build();
+		const afterFirst = Cloning.constructed;
+		const second = new CloningBuilder().name("b").build();
+
+		expect(first.name).toBe("a");
+		expect(second.name).toBe("b");
+		expect(afterFirst).toBe(2);
+		expect(Cloning.constructed).toBe(3);
+	});
+
+	it("lets the constructor's own clone error through when the data itself cannot be cloned", () => {
+		class Strict {
+			callback?: () => void;
+
+			constructor(data: Partial<Strict> = {}) {
+				structuredClone(data);
+			}
+		}
+		class StrictBuilder extends CeriosClassAutoBuilder(Strict) {}
+
+		expect(() => new StrictBuilder().callback(() => undefined).build()).toThrow(/could not be cloned/);
+		expect(new StrictBuilder().build()).toBeInstanceOf(Strict);
 	});
 });

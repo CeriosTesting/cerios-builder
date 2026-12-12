@@ -110,7 +110,9 @@ person instanceof Person; // true
 
 How the parameter is declared makes no difference: `constructor(data?: Partial<Person>)`, `constructor(data: Partial<Person> = {})` and a rest parameter behave the same.
 
-The builder learns what the constructor read by watching the data object while the constructor runs: each property is an accessor for that moment and a plain property again afterwards. The class is constructed exactly once. A constructor that freezes or seals the data object and keeps it (`this.props = Object.freeze(data)`) makes those accessors permanent. The kept object then reads, compares, serialises and refuses writes exactly as a frozen object does, and `buildDeepFrozen()` still freezes what is inside it. The one visible difference is `Object.getOwnPropertyDescriptor()`, which reports an accessor instead of a data property.
+The builder learns what the constructor read by handing it a `Proxy` of a private copy of the data, which notes each property the constructor reads while it runs. Everything else goes straight to the copy, which stays an ordinary object: the constructor can freeze, seal, change or keep it as with plain data. Keeping it as one of the instance's own properties (`this.props = data`) keeps the copy itself. Keeping it anywhere else (in an array, a nested object, a registry) keeps the proxy, which behaves the same except that `structuredClone` rejects it — store `{ ...data }` there if that matters.
+
+The class is constructed once per build. The exception is a constructor that copies its data with `structuredClone`, which rejects a proxy: the first build of such a class constructs it a second time, with the plain copy, and from then on it is constructed once, without a proxy. For such a class every value counts as read, so the builder assigns a value only where the instance still holds what the class gives it without data.
 
 ## ✍️ Custom Methods
 
@@ -293,7 +295,7 @@ super(data, {
 });
 ```
 
-A path follows nested objects only. It stops at an array (read-only arrays and tuples included), at a built-in value such as `Date`, `Map`, `Set` or a typed array, and at a type it already passed through — for a self-referencing `interface Category { parent?: Category }`, `"parent"` is a valid path and `"parent.name"` is not.
+A path follows nested objects only. It stops at an array (a `readonly` array or tuple is followed, as before: `"lines.0.sku"`), at a built-in value such as `Date`, `Map`, `Set` or a typed array, and at a type it already passed through — for a self-referencing `interface Category { parent?: Category }`, `"parent"` is a valid path and `"parent.name"` is not.
 
 > Deriving the list from the type alone is not possible — types are erased before runtime, so the keys must exist as a value somewhere.
 
@@ -628,7 +630,7 @@ const withoutName = UserBuilder.from(existingUser).removeRequiredProperty("name"
 
 Everything is copy-on-write: each call returns a new builder, and builders never share mutable state with each other, with the objects they build, or with the values they are given. A builder takes its own copy of a value passed to a setter and of the seed passed to its constructor, so changing the original afterwards has no effect on the builder. A validator receives a copy as well.
 
-Values are deep-copied: plain objects, arrays, class instances, `Date`, `RegExp`, `Map`, `Set`, `Error`, `URL`, `URLSearchParams` and binary data (`Buffer`, typed arrays, `DataView`, `ArrayBuffer`). A value that cannot be copied — a `Promise`, `WeakMap`, `WeakSet`, `WeakRef`, `Blob`, `FormData`, `Headers`, `Request`, `Response`, an abort controller or signal, a stream — is passed through as it is, so the builder and the built object share it. A class that extends a built-in (`class Stack extends Array`, or one that extends `Map`, `Set`, `Date`, `RegExp` or `URL`) keeps its class and the fields it adds to itself, and an array keeps its holes. As for any class, the constructor is not called and `#private` fields are not copied; give such a class a [`builderClone`](#classes-the-builder-cannot-copy-builderclone) method.
+Values are deep-copied: plain objects, arrays, class instances, `Date`, `RegExp`, `Map`, `Set`, `Error`, `URL`, `URLSearchParams` and binary data (`Buffer`, typed arrays, `DataView`, `ArrayBuffer`). A value that cannot be copied — a `Promise`, `WeakMap`, `WeakSet`, `WeakRef`, `Blob`, `FormData`, `Headers`, `Request`, `Response`, an abort controller or signal, a stream — is passed through as it is, so the builder and the built object share it. A class that extends a built-in (`class Stack extends Array`, or one that extends `Map`, `Set`, `Date`, `RegExp` or `URL`) keeps its class and the fields it adds to itself, and an array keeps its holes. A class that extends a typed array, `ArrayBuffer` or `DataView` keeps its class, but is copied through its own constructor (that is how JavaScript copies binary data), so its fields get their initial values again. As for any class, the constructor is not called and `#private` fields are not copied; give such a class a [`builderClone`](#classes-the-builder-cannot-copy-builderclone) method.
 
 `clearOptionalProperties()` keeps the properties listed in the builder's [runtime `requiredFields`](#-required-fields-and-validators) and removes the rest. Types do not exist at runtime, so that list is the only way the builder can tell which properties are required: **without `requiredFields` it removes every property**. The compile-time check cannot see the clearing either, so `build()` still compiles afterwards — configure `requiredFields` on a builder you call this on, and `build()` will report anything that went missing.
 
@@ -675,7 +677,7 @@ class Money {
 InvoiceBuilder.create().total(new Money(500)).build().total.cents; // 500
 ```
 
-The method is used everywhere the builder copies a value: setters, seed data, `from()`, `clone()`, `buildPartial()` and every build variant. Return a new, independent instance — or `this` for a class that is safe to share. An instance returned as `this` is the same object for the builder, for you and for everything built from it, so `buildDeepFrozen()` and `buildDeepSealed()` leave it alone. The method is for values inside what you build: `Builder.from(instance)` and `new Builder(instance)` always take their own copy of the instance they are given. The method has to return an object; any other result is ignored, and the value is copied field by field. TypeScript's `private` keyword needs none of this: such fields are ordinary properties at runtime and are copied as usual.
+The method is used everywhere the builder copies a value: setters, seed data, `from()`, `clone()`, `buildPartial()` and every build variant. Return a new, independent instance — or `this` for a class that is safe to share. An instance returned as `this` is the same object for the builder, for you and for everything built from it, so `buildDeepFrozen()` and `buildDeepSealed()` leave it alone. `Builder.from(instance)` and `new Builder(instance)` use the method too; when it returns `this`, the builder copies the instance field by field instead, so it never builds from or freezes your instance. The method has to return an object; any other result is ignored, and the value is copied field by field. TypeScript's `private` keyword needs none of this: such fields are ordinary properties at runtime and are copied as usual.
 
 ### Removing in a custom method
 
