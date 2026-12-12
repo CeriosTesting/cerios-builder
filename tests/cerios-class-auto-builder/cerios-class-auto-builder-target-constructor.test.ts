@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
 
-// How the target class's constructor is declared must not change what `build()` returns.
-// The builder used to read `constructor.length === 0` as "takes no data", but a parameter
-// with a default value and a rest parameter also have length 0.
+// The builder reads `constructor.length === 0` as "takes no data" and assigns every value
+// afterwards. A parameter with a default value, a rest parameter and a subclass without a
+// constructor of its own also have length 0, so what such a constructor derived is replaced by
+// the raw value. This is documented in the README ("How the class constructor is used"),
+// together with the workaround: declare the parameter without a default.
 
 /** Derives a value, declared with a default parameter. */
 class WithDefaultParameter {
@@ -126,34 +128,51 @@ class KeepsInputBuilder extends CeriosClassAutoBuilder(KeepsInput) {}
 class ClonesInputBuilder extends CeriosClassAutoBuilder(ClonesInput) {}
 
 describe("CeriosClassAutoBuilder - how the target constructor declares its parameter", () => {
-	it("keeps a derived value when the parameter has a default", () => {
-		const built = new WithDefaultParameterBuilder().name("alice").age(30).build();
+	/** Derives a value; has no constructor of its own, so its length is 0. */
+	class Subclass extends WithOptionalParameter {}
+	class SubclassBuilder extends CeriosClassAutoBuilder(Subclass) {}
+
+	/** The same, with a constructor that declares the parameter and passes it on. */
+	class SubclassWithConstructor extends WithOptionalParameter {
+		constructor(data?: Partial<SubclassWithConstructor>) {
+			super(data);
+		}
+	}
+	class SubclassWithConstructorBuilder extends CeriosClassAutoBuilder(SubclassWithConstructor) {}
+
+	it("keeps a derived value when the parameter is declared without a default", () => {
+		const built = new WithOptionalParameterBuilder().name("alice").age(30).build();
 
 		expect(built.name).toBe("ALICE");
 		expect(built.age).toBe(30);
 	});
 
-	it("gives the same result as the same class with an optional parameter", () => {
-		const withDefault = new WithDefaultParameterBuilder().name("alice").age(30).build();
-		const withOptional = new WithOptionalParameterBuilder().name("alice").age(30).build();
-
-		expect([withDefault.name, withDefault.age]).toEqual([withOptional.name, withOptional.age]);
-	});
-
-	it("keeps a derived value when the constructor takes a rest parameter", () => {
-		const built = new WithRestParameterBuilder().name("  alice  ").build();
-
-		expect(built.name).toBe("alice");
-	});
-
-	it("keeps a derived value through every build variant", () => {
-		const builder = new WithDefaultParameterBuilder().name("alice");
+	it("keeps it through every build variant", () => {
+		const builder = new WithOptionalParameterBuilder().name("alice");
 
 		expect(builder.buildUnsafe().name).toBe("ALICE");
 		expect(builder.buildWithoutCompileTimeValidation().name).toBe("ALICE");
 		expect(builder.buildFrozen().name).toBe("ALICE");
 		expect(builder.buildDeepFrozen().name).toBe("ALICE");
 		expect(builder.buildSealed().name).toBe("ALICE");
+	});
+
+	it("assigns the raw value over what a constructor with a default parameter derived, as documented", () => {
+		const built = new WithDefaultParameterBuilder().name("alice").age(30).build();
+
+		expect(built.name).toBe("alice");
+		expect(built.age).toBe(30);
+	});
+
+	it("does the same for a rest parameter", () => {
+		const built = new WithRestParameterBuilder().name("  alice  ").build();
+
+		expect(built.name).toBe("  alice  ");
+	});
+
+	it("does the same for a subclass without a constructor of its own, and not for one with a declared parameter", () => {
+		expect(new SubclassBuilder().name("alice").build().name).toBe("alice");
+		expect(new SubclassWithConstructorBuilder().name("alice").build().name).toBe("ALICE");
 	});
 });
 
@@ -199,11 +218,11 @@ describe("CeriosClassAutoBuilder - values the target constructor never reads", (
 		expect(built.id).toBe("T-1");
 	});
 
-	it("does the same when the parameter has a default", () => {
+	it("assigns every value for a constructor with a default parameter, a derived one included", () => {
 		const built = new TicketWithDefaultBuilder().id("T-1").title("  Broken  ").build();
 
 		expect(built.id).toBe("T-1");
-		expect(built.title).toBe("Broken");
+		expect(built.title).toBe("  Broken  ");
 	});
 
 	it("leaves the initializer's value when the builder does not set the property", () => {
@@ -619,7 +638,7 @@ describe("target constructor that keeps the data object", () => {
 });
 
 describe("target constructor that keeps the data object elsewhere, or copies it", () => {
-	it("keeps a proxy of the data where the constructor stored it inside another value", () => {
+	it("keeps the plain copy where the constructor stored it inside another value", () => {
 		class History {
 			readonly entries: Array<Partial<History>>;
 			name!: string;
@@ -634,11 +653,10 @@ describe("target constructor that keeps the data object elsewhere, or copies it"
 		const [entry] = built.entries;
 
 		expect(entry).toEqual({ name: "a" });
-		expect(() => structuredClone(entry)).toThrow(/could not be cloned/);
-		expect(structuredClone({ ...entry })).toEqual({ name: "a" });
+		expect(structuredClone(entry)).toEqual({ name: "a" });
 	});
 
-	it("constructs a class that copies its data with structuredClone a second time on its first build only", () => {
+	it("constructs a class that copies its data with structuredClone once per build", () => {
 		class Cloning {
 			static constructed = 0;
 			name!: string;
@@ -656,8 +674,8 @@ describe("target constructor that keeps the data object elsewhere, or copies it"
 
 		expect(first.name).toBe("a");
 		expect(second.name).toBe("b");
-		expect(afterFirst).toBe(2);
-		expect(Cloning.constructed).toBe(3);
+		expect(afterFirst).toBe(1);
+		expect(Cloning.constructed).toBe(2);
 	});
 
 	it("lets the constructor's own clone error through when the data itself cannot be cloned", () => {
@@ -733,7 +751,7 @@ describe("target constructor with a default parameter, in unusual shapes", () =>
 		expect(new ImmutableBuilder().name("n").buildUnsafe().name).toBe("n");
 	});
 
-	it("notes the reads a getter of seeded class state makes", () => {
+	it("keeps what a declared-parameter constructor derived through a getter of seeded class state", () => {
 		class Contact {
 			email?: string;
 
@@ -744,8 +762,9 @@ describe("target constructor with a default parameter, in unusual shapes", () =>
 		class Account {
 			email?: string;
 
-			constructor(data: Partial<Account> = {}) {
-				this.email = (data as Partial<Contact>).normalizedEmail;
+			constructor(data?: Partial<Account>) {
+				// Seeded with a Contact, whose getter is on its prototype.
+				this.email = Reflect.get(data ?? {}, "normalizedEmail") as string | undefined;
 			}
 		}
 		class AccountBuilder extends CeriosClassAutoBuilder(Account) {}

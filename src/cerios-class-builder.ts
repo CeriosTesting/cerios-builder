@@ -3,7 +3,6 @@ import {
 	BuildableThis,
 	assertSafeKey,
 	assertSafePath,
-	cloneStateForConstructor,
 	deepClone,
 	deepCloneState,
 	deepEquals,
@@ -130,154 +129,6 @@ function probeDefaults(ctor: ClassConstructor<object>): Record<string, unknown> 
 }
 
 /**
- * Classes whose constructor rejected the read-observing proxy - see `constructRecordingReads`.
- * Weak, so a class that goes away is not kept alive by it.
- * @internal
- */
-const PLAIN_CONSTRUCTION = new WeakSet<object>();
-
-/**
- * The read keys of a construction in which no key counts as read: every value the
- * constructor did not store as it was is assigned afterwards.
- * @internal
- */
-const NOTHING_READ: ReadonlySet<PropertyKey> = new Set<PropertyKey>();
-
-/**
- * Constructs the target class from a private copy of the builder's state, and reports which
- * keys of that copy count as read by the constructor - which decides, in `shouldAssign`,
- * whether a value the instance does not hold verbatim is assigned afterwards.
- *
- * - **A constructor that declares its data parameter** (`constructor(data?: Partial<T>)`,
- *   `length` 1 or more) gets the plain copy, and every key counts as read: the default-probe
- *   rules in `shouldAssign` decide. Nothing is observed, so the constructor can do anything
- *   with the copy - keep it in a `#private` field, freeze it, compare it by identity.
- * - **A constructor with `length` 0** - no constructor at all, a parameter with a default
- *   (`data: Partial<T> = {}`), a rest parameter - may or may not use its data. It gets a
- *   `Proxy` of the copy that notes each own property read while the constructor runs; after
- *   that the proxy only forwards. A value taken through its property descriptor
- *   (`Object.getOwnPropertyDescriptors(data)`) is not noted: `Object.freeze`,
- *   `Object.isFrozen` and `Object.keys` read every descriptor too, and would make every key
- *   count as read. A value the
- *   constructor never read is assigned afterwards; one it read goes through the
- *   default-probe rules, so a value it derived is kept. (The earlier rule assigned every
- *   value for `length` 0, overwriting what such a constructor derived.)
- *
- * The proxy has no other trap, so the copy stays an ordinary object that the
- * constructor can freeze, seal, write to or layer objects over. A constructor that keeps its
- * data as one of its own writable properties (`this.props = data`) gets the copy itself
- * there. Kept anywhere else - a `#private` field, a frozen instance, an array, a registry -
- * it stays the proxy, which reads and writes as the copy does but is a different object, and
- * which the structured-clone algorithm rejects.
- *
- * Only an ordinary copy is observed (see `cloneStateForConstructor`): state a class's own
- * `builderClone` method copied may have `#private` fields or internal slots, which a proxy
- * does not have. Such state, and a class remembered in {@link PLAIN_CONSTRUCTION}, get the
- * plain copy, with nothing counted as read - the earlier rule for `length` 0.
- *
- * The class is constructed once, apart from one case. A constructor that copies its data with
- * `structuredClone` (or `postMessage`, or Node's `v8.serialize`) fails on the proxy. It is
- * then constructed again from a fresh copy, without a proxy, and remembered, so later builds
- * construct it once without one. If that second attempt fails too, the proxy was not the
- * cause: the second error is thrown and the class is not remembered.
- *
- * A module-level function rather than a method, for the same reason as `shouldAssign`.
- *
- * @param source - The builder's state. It is copied, and never handed to the constructor.
- * @returns The instance, the copy it was constructed from, and the keys that count as read,
- * `null` meaning all of them
- * @internal
- */
-function constructRecordingReads<T extends object>(
-	ctor: ClassConstructor<T>,
-	source: Partial<T>,
-): { instance: T; data: Partial<T>; readKeys: ReadonlySet<PropertyKey> | null } {
-	const { data, isOrdinaryObject } = cloneStateForConstructor(source);
-	if (ctor.length > 0) {
-		return { instance: new ctor(data), data, readKeys: null };
-	}
-	if (!isOrdinaryObject || PLAIN_CONSTRUCTION.has(ctor)) {
-		return { instance: new ctor(data), data, readKeys: NOTHING_READ };
-	}
-
-	const readKeys = new Set<PropertyKey>();
-	let recording = true;
-	const observed = new Proxy(data, {
-		get(target, key, receiver): unknown {
-			if (recording && Object.prototype.hasOwnProperty.call(target, key)) {
-				readKeys.add(key);
-			}
-			// The receiver stays the proxy, so the reads a prototype getter makes are noted too.
-			return Reflect.get(target, key, receiver);
-		},
-	});
-
-	let instance: T;
-	try {
-		instance = new ctor(observed);
-	} catch (error) {
-		recording = false;
-		if (!isStructuredCloneFailure(error)) {
-			throw error;
-		}
-		const fresh = deepCloneState(source);
-		const plainInstance = new ctor(fresh);
-		PLAIN_CONSTRUCTION.add(ctor);
-		return { instance: plainInstance, data: fresh, readKeys: NOTHING_READ };
-	}
-	recording = false;
-
-	// A constructor may also return its argument.
-	if ((instance as object) === observed) {
-		instance = data as T;
-	}
-	replaceOwnReferences(instance, observed, data);
-	replaceOwnReferences(data, observed, data);
-	return { instance, data, readKeys };
-}
-
-/**
- * Whether the error is the structured-clone algorithm refusing a value: the `DataCloneError`
- * `structuredClone` and `postMessage` throw, or the plain `Error` Node's `v8.serialize`
- * throws, whose message has a fixed shape (`#<Object> could not be cloned.`). Only that
- * shape: an error of the class's own that merely mentions cloning is not retried.
- * @internal
- */
-function isStructuredCloneFailure(error: unknown): boolean {
-	if (typeof error !== "object" || error === null) {
-		return false;
-	}
-	const { name, message } = error as { name?: unknown; message?: unknown };
-	if (name === "DataCloneError") {
-		return true;
-	}
-	return (
-		Object.getPrototypeOf(error) === Error.prototype &&
-		typeof message === "string" &&
-		/^#<[^>]*> could not be cloned\.$/.test(message)
-	);
-}
-
-/**
- * Points every own writable property of `holder` that holds `proxy` at `target` instead,
- * keeping the property's attributes. A read-only property keeps the proxy, and so does a
- * holder that refuses the change (a proxy returned by the constructor, whose trap throws).
- * @internal
- */
-function replaceOwnReferences(holder: object, proxy: object, target: object): void {
-	for (const key of Reflect.ownKeys(holder)) {
-		const descriptor = Object.getOwnPropertyDescriptor(holder, key);
-		if (descriptor !== undefined && descriptor.writable === true && descriptor.value === proxy) {
-			try {
-				Object.defineProperty(holder, key, { ...descriptor, value: target });
-			} catch {
-				// The holder refused; it keeps the proxy, which behaves as the copy does.
-			}
-		}
-	}
-}
-
-/**
  * Decides whether a single built value still has to be assigned onto the instance.
  *
  * This used to be one all-or-nothing flag for the whole object: if any key came back
@@ -288,8 +139,14 @@ function replaceOwnReferences(holder: object, proxy: object, target: object): vo
  * consumed it, and the built value was silently dropped.
  *
  * The question is per key, and it is "did the constructor derive this value from the data?"
- * A constructor that never read the key cannot have; for one that did, the value is compared
- * with what the class produces without any data.
+ * A constructor with `length` 0 is taken not to use the data. For any other, the value is
+ * compared with what the class produces without any data.
+ *
+ * `length` 0 also covers a parameter with a default (`data: Partial<T> = {}`), a rest
+ * parameter, and a subclass without a constructor of its own, whose values are assigned
+ * over whatever the constructor derived. Observing what the constructor reads instead was
+ * tried; every way of doing it (accessors on the data, a `Proxy` of it) shows through to a
+ * constructor that keeps its data, and the README documents the limitation instead.
  *
  * A module-level function rather than a method: every runtime member of the builder has to
  * be reserved, and reserving a name costs users a property they can no longer declare.
@@ -301,15 +158,14 @@ function shouldAssign<T extends object>(
 	instance: T,
 	data: Partial<T>,
 	key: keyof T,
-	readByConstructor: boolean,
 ): boolean {
 	// The constructor stored the value verbatim; assigning would be a no-op.
 	if (instance[key] === data[key]) {
 		return false;
 	}
-	// The constructor never read this key, so it cannot have derived anything from it -
-	// whatever is on the instance is a field initializer default, or nothing.
-	if (!readByConstructor) {
+	// No data parameter declared, so the constructor is taken not to have derived anything
+	// from the data - whatever is on the instance is a field initializer default.
+	if (ctor.length === 0) {
 		return true;
 	}
 	const defaults = probeDefaults(ctor);
@@ -859,7 +715,8 @@ export class CeriosClassBuilder<T extends object> {
 		// alias the builder's own nested state, so mutating the result mutated the builder -
 		// and `buildDeepFrozen()` froze the builder in place, silently dropping every later
 		// write. The object builder does the same through `snapshot()`.
-		const { instance, data, readKeys } = constructRecordingReads(ctor, this._actual);
+		const data = deepCloneState(this._actual);
+		const instance = new ctor(data);
 
 		// The write-path guards keep getter-only accessor keys out of the state; filtering
 		// here as well keeps [[Set]] from ever reaching a get-only accessor (which throws a
@@ -871,7 +728,7 @@ export class CeriosClassBuilder<T extends object> {
 			(key) => typeof key !== "string" || !getterOnly.has(key),
 		) as (keyof T)[];
 		for (const key of dataKeys) {
-			if (shouldAssign(ctor, instance, data, key, readKeys === null || readKeys.has(key))) {
+			if (shouldAssign(ctor, instance, data, key)) {
 				(instance as Partial<T>)[key] = data[key];
 			}
 		}

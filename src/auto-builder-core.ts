@@ -293,31 +293,11 @@ export function deepCloneState<V>(state: V): V {
 	if (state === null || typeof state !== "object") {
 		return state;
 	}
-	return cloneStateForConstructor(state).data;
-}
-
-/**
- * `deepCloneState`, also reporting whether the copy is an ordinary object: one made by
- * copying fields onto a fresh object, so it has no `#private` state and no internal slots.
- * A copy a class's own method made, an array, a `Map`, a `Set` and the copy of any other
- * built-in are not. The class builder only observes an ordinary object through a `Proxy`:
- * a method or getter that uses private state or internal slots throws when `this` is a
- * proxy.
- * @internal
- */
-export function cloneStateForConstructor<V extends object>(state: V): { data: V; isOrdinaryObject: boolean } {
 	const own = cloneWithOwnMethod(state);
 	if (own !== null && own !== state) {
-		return { data: own as V, isOrdinaryObject: false };
+		return own as V;
 	}
-	const data = copyObject(state, new WeakMap(), false);
-	const prototype = Object.getPrototypeOf(data) as object | null;
-	const isOrdinaryObject =
-		(prototype === null || isOrdinaryPrototype(prototype)) &&
-		!Array.isArray(data) &&
-		!(data instanceof Map) &&
-		!(data instanceof Set);
-	return { data: data as V, isOrdinaryObject };
+	return copyObject(state, new WeakMap(), false) as V;
 }
 
 /**

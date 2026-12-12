@@ -102,18 +102,19 @@ person instanceof Person; // true
 
 ### How the class constructor is used
 
-`build()` calls `new Person(data)` with the values set on the builder, then fills in what the constructor left out:
+`build()` calls `new Person(data)` with a copy of the values set on the builder, then fills in what the constructor left out:
 
 - A value the constructor stored as it was is left alone.
 - A value the constructor **derived** from the data (trimmed, converted, wrapped) is kept — the builder does not overwrite it with the raw value.
 - Any other value is assigned afterwards. This is what makes a class without a constructor work, and what lets a value set through the builder win over a field initializer (`tags: string[] = []`).
 
-To tell a derived value from a field initializer's, the builder constructs the class once without data, the first time it builds that class, and compares. How it decides depends on how the constructor declares its parameter:
+To tell a derived value from a field initializer's, the builder constructs the class once without data, the first time it builds that class, and compares: a value the instance holds that differs from what the class gives without data counts as derived. Declare the constructor's parameter **without a default**, as `constructor(data?: Partial<Person>)`:
 
-- **`constructor(data?: Partial<Person>)`** — a declared parameter. The constructor gets a plain private copy of the data, to use and keep as it likes. A value the instance holds that differs from what the class gives without data counts as derived. One case this cannot tell apart: a field whose initializer gives a different value every time (`id = crypto.randomUUID()`, `createdAt = new Date()`) looks derived too, so a value set for it through the builder is dropped unless the constructor reads it — write `this.id = data?.id ?? crypto.randomUUID()`.
-- **`constructor(data: Partial<Person> = {})`, a rest parameter, or no constructor at all.** These look the same to JavaScript (`Person.length` is 0). The builder hands the constructor a `Proxy` of the private copy that notes which properties it reads while it runs. A value the constructor never read is assigned; the field initializer case above works. Everything but reading goes straight to the copy, which stays an ordinary object: the constructor can freeze, seal or change it as with plain data, and keeping it as one of its own writable properties (`this.props = data`) keeps the copy itself. Kept anywhere else — a `#private` field, a frozen instance, an array, a registry — it stays the proxy: it reads and writes as the copy does, but it is a different object, and `structuredClone` rejects it. Declare the parameter without a default (`data?: Partial<Person>`) if that matters. Reading a value through its property descriptor (`Object.getOwnPropertyDescriptors(data)`) does not count as reading it.
+- A constructor whose `length` is 0 is taken not to use its data, and every value is assigned afterwards, over anything it derived. That covers a parameter with a default (`constructor(data: Partial<Person> = {})`), a rest parameter, and a subclass without a constructor of its own (`class Admin extends Person {}`) — JavaScript reports all of them as taking no arguments. Give such a subclass `constructor(data?: Partial<Admin>) { super(data); }`.
+- A field whose initializer gives a different value every time (`id = crypto.randomUUID()`, `createdAt = new Date()`) looks derived, so on a class whose constructor declares its parameter, a value set for it through the builder is dropped unless the constructor stores it as it is: `this.id = data?.id ?? crypto.randomUUID()`.
+- A constructor that throws when called without data has no defaults to compare with, so every value is assigned afterwards.
 
-The class is constructed once per build. The exception is a constructor of the second kind that copies its data with `structuredClone`, which rejects a proxy: the first build of such a class constructs it again, with the plain copy, and from then on it is constructed once, without a proxy, and every value it does not hold as it was is assigned afterwards.
+The class is constructed once per build, and the copy it receives is its own to keep or change.
 
 ## ✍️ Custom Methods
 
