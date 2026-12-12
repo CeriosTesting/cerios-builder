@@ -194,6 +194,8 @@ class PostBuilder extends CeriosAutoBuilder<Post>() {
   builder["content-type"]("application/json");
   ```
 
+  A numeric key works the same way: `builder[0](value)`, or `builder[Priority.High](value)` for a numeric enum member used as a key.
+
 ## 🧬 Base Types and Shared Builder Logic
 
 ### Derived types just work

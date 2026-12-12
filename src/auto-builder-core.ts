@@ -104,7 +104,13 @@ export type ReservedBuilderName = (typeof RESERVED_BUILDER_NAMES)[number];
 /**
  * The property keys that get a setter under their own name: string keys that are neither a
  * reserved builder member nor a literal `${Reserved}Prop` (excluded so the suffix scheme
- * stays unambiguous). Reserved keys get a `Prop`-suffixed setter via {@link ReservedSetterName}.
+ * stays unambiguous), and every numeric key. Reserved keys get a `Prop`-suffixed setter via
+ * {@link ReservedSetterName}.
+ *
+ * Numeric keys (`{ 0: string }`, a numeric enum member used as a key) can never collide with a
+ * builder member. They used to be dropped here while the build gate still demanded them,
+ * which left such a type without any way to satisfy the gate through setters. Symbol keys
+ * get no setter: the proxy forwards symbols to the builder itself.
  *
  * Used as the `as` clause of a mapped type over `keyof T`. Because it only ever maps a key to
  * itself or to `never`, TypeScript treats the mapped type as *filtering* and links each
@@ -117,7 +123,9 @@ export type DirectSetterKey<K> = K extends string
 	? K extends ReservedBuilderName | `${ReservedBuilderName}Prop`
 		? never
 		: K
-	: never;
+	: K extends number
+		? K
+		: never;
 
 /**
  * The `Prop`-suffixed setter name for a property key that collides with a builder member

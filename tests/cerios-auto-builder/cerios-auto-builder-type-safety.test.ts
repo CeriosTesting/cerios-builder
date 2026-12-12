@@ -248,11 +248,15 @@ describe("CeriosAutoBuilder - generated setter shape", () => {
 		>();
 	});
 
-	it("generates no setter for numeric or symbol keys", () => {
+	it("generates a setter for a numeric key, and none for a symbol key", () => {
 		const tag = Symbol("tag");
 		type Odd = { 0: string; [tag]: string; label: string };
 
-		expectTypeOf<keyof AutoSetters<Odd>>().toEqualTypeOf<"label">();
+		// A numeric key used to get no setter, while build() still demanded it - a required
+		// numeric key could then never be satisfied through setters. Symbols stay excluded:
+		// the proxy forwards them to the builder itself.
+		expectTypeOf<keyof AutoSetters<Odd>>().toEqualTypeOf<0 | "label">();
+		expectTypeOf<Parameters<AutoSetters<Odd>[0]>[0]>().toEqualTypeOf<string>();
 	});
 
 	it("supports a union target, with setters for the common keys", () => {
