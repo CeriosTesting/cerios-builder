@@ -223,10 +223,12 @@ export const builderClone: unique symbol = Symbol.for("@cerios/cerios-builder.bu
  * @param seen - Cycle-tracking map; callers do not pass this
  * @internal
  */
-export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMap()): V {
+export function deepClone<V>(obj: V, visited?: WeakMap<object, unknown>): V {
 	if (obj === null || typeof obj !== "object") {
 		return obj;
 	}
+	// Created only now: most values handed to a setter are primitives and never need it.
+	const seen = visited ?? new WeakMap<object, unknown>();
 
 	const existing = seen.get(obj);
 	if (existing !== undefined) {
@@ -234,7 +236,7 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 	}
 
 	// First, so a class's own copy method also wins when the class extends a built-in.
-	const whole = cloneWithoutWalking(obj);
+	const whole = cloneWithoutWalking(obj, seen);
 	if (whole !== null) {
 		seen.set(obj, whole.copy);
 		return whole.copy as V;
@@ -244,46 +246,75 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 		return cloneArray(obj, seen) as unknown as V;
 	}
 	if (obj instanceof Map) {
-		const cloned = keepPrototype(new Map<unknown, unknown>(), obj);
+		const cloned = new Map<unknown, unknown>();
 		seen.set(obj, cloned);
 		for (const [key, value] of obj) {
-			// The built-in method, not `cloned.set`: a subclass may override `set`, and its
-			// override would run on a copy whose constructor never ran.
-			mapSet.call(cloned, deepClone(key, seen), deepClone(value, seen));
+			cloned.set(deepClone(key, seen), deepClone(value, seen));
 		}
-		return cloned as unknown as V;
+		return asSubclassOf(cloned, obj, seen) as unknown as V;
 	}
 	if (obj instanceof Set) {
-		const cloned = keepPrototype(new Set<unknown>(), obj);
+		const cloned = new Set<unknown>();
 		seen.set(obj, cloned);
 		for (const value of obj) {
-			setAdd.call(cloned, deepClone(value, seen));
+			cloned.add(deepClone(value, seen));
 		}
-		return cloned as unknown as V;
+		return asSubclassOf(cloned, obj, seen) as unknown as V;
 	}
 
 	return cloneObject(obj, seen) as V;
 }
 
-// oxlint-disable-next-line typescript/unbound-method -- only ever invoked through `.call(copy)`
-const mapSet = Map.prototype.set;
-// oxlint-disable-next-line typescript/unbound-method -- only ever invoked through `.call(copy)`
-const setAdd = Set.prototype.add;
-
 /**
- * Gives a freshly made copy the class of the value it copies.
+ * Copies the state a builder holds, or is seeded with: the object whose properties are the
+ * values being built.
  *
- * The built-in branches of `deepClone` start from `[]`, `new Map()`, `new Date(...)` and so
- * on, which is the plain built-in. A value whose class extends one (`class Stack extends
- * Array`) would come out without its own methods, while its type still promises them. The
- * constructor is not called, which is how a class instance is copied as well.
+ * Like `deepClone`, except that the object itself is always copied property by property. A
+ * class may say how its instances are copied (see {@link builderClone}) and may hand back the
+ * instance itself. That is right for a value inside the state, but the state has to be the
+ * builder's own object: `Builder.from(instance)` would otherwise build from, and deep-freeze
+ * through, the caller's instance.
  *
  * @internal
  */
-function keepPrototype<C extends object>(copy: C, source: object): C {
+export function deepCloneState<V>(state: V): V {
+	if (state !== null && typeof state === "object" && builderClone in state) {
+		return cloneObject(state, new WeakMap()) as V;
+	}
+	return deepClone(state);
+}
+
+/**
+ * Finishes the copy of a value whose class extends a built-in.
+ *
+ * The built-in branches of `deepClone` produce the plain built-in: `[]`, `new Map()`,
+ * `new Date(...)`. For a value of a class that extends one (`class Stack extends Array`) the
+ * copy is given that class, and the fields the class added to the instance. Without the
+ * class its own methods are gone while the type still promises them; without the fields a
+ * method that uses one throws. The constructor is not called, which is how a class instance
+ * is copied as well - so the copy is filled before it becomes the subclass, and an
+ * overridden `set()` or `add()` never runs on a half-made object.
+ *
+ * A plain built-in is returned as it is.
+ *
+ * @internal
+ */
+function asSubclassOf<C extends object>(copy: C, source: object, seen: WeakMap<object, unknown>): C {
 	const prototype = Object.getPrototypeOf(source) as object | null;
-	if (Object.getPrototypeOf(copy) !== prototype) {
-		Object.setPrototypeOf(copy, prototype);
+	if (Object.getPrototypeOf(copy) === prototype) {
+		return copy;
+	}
+	Object.setPrototypeOf(copy, prototype);
+	for (const key of ownEnumerableKeys(source)) {
+		// Array items are own properties too, and are already there.
+		if (!Object.prototype.hasOwnProperty.call(copy, key)) {
+			Object.defineProperty(copy, key, {
+				value: deepClone((source as Record<PropertyKey, unknown>)[key], seen),
+				writable: true,
+				enumerable: true,
+				configurable: true,
+			});
+		}
 	}
 	return copy;
 }
@@ -295,7 +326,7 @@ function keepPrototype<C extends object>(copy: C, source: object): C {
  * @internal
  */
 function cloneArray(obj: unknown[], seen: WeakMap<object, unknown>): unknown[] {
-	const cloned = keepPrototype<unknown[]>([], obj);
+	const cloned: unknown[] = [];
 	seen.set(obj, cloned);
 	for (let index = 0; index < obj.length; index++) {
 		if (index in obj) {
@@ -306,7 +337,7 @@ function cloneArray(obj: unknown[], seen: WeakMap<object, unknown>): unknown[] {
 	if (cloned.length !== obj.length) {
 		cloned.length = obj.length;
 	}
-	return cloned;
+	return asSubclassOf(cloned, obj, seen);
 }
 
 /**
@@ -411,7 +442,7 @@ const UNCOPYABLE_GLOBALS: ReadonlyArray<string> = [
  * a class that goes away is not kept alive by it.
  * @internal
  */
-const WALKABLE_PROTOTYPES = new WeakSet<object>();
+const WALKABLE_PROTOTYPES = new WeakMap<object, object | null>();
 
 /**
  * Whether the value is an instance of the global class with that name, when the runtime
@@ -422,6 +453,15 @@ function isInstanceOfGlobal(obj: object, name: string): boolean {
 	const ctor = (globalThis as Record<string, unknown>)[name];
 	return typeof ctor === "function" && obj instanceof ctor;
 }
+
+/**
+ * Getters the class builder put on an object to see which values a target constructor reads,
+ * and could not take off again because the constructor froze or sealed that object. Each
+ * stands in for a plain data property, so the deep freeze and deep seal read through it
+ * instead of skipping it like any other getter.
+ * @internal
+ */
+export const LEFTOVER_GETTERS = new WeakSet<object>();
 
 /**
  * Values the copy hands back as they are instead of copying: the built-ins that cannot be
@@ -469,7 +509,7 @@ function cloneWithOwnMethod(obj: object): object | null {
  * apart from {@link WALKABLE_PROTOTYPES}: a `Date` belongs here, and not there.
  * @internal
  */
-const HARDENABLE_PROTOTYPES = new WeakSet<object>();
+const HARDENABLE_PROTOTYPES = new WeakMap<object, object | null>();
 
 /**
  * Whether the deep freeze and deep seal skip this value, contents included.
@@ -488,14 +528,14 @@ function isLeftUnhardened(obj: object): boolean {
 		return true;
 	}
 	const prototype = Object.getPrototypeOf(obj) as object | null;
-	if (prototype === null || isOrdinaryPrototype(prototype) || HARDENABLE_PROTOTYPES.has(prototype)) {
+	if (prototype === null || isOrdinaryPrototype(prototype) || isRemembered(HARDENABLE_PROTOTYPES, prototype)) {
 		return false;
 	}
 	if (UNCOPYABLE_GLOBALS.some((name) => isInstanceOfGlobal(obj, name))) {
 		return true;
 	}
 	// The answer depends on the prototype chain only, so it holds for the whole class.
-	HARDENABLE_PROTOTYPES.add(prototype);
+	HARDENABLE_PROTOTYPES.set(prototype, Object.getPrototypeOf(prototype) as object | null);
 	return false;
 }
 
@@ -507,13 +547,22 @@ function isLeftUnhardened(obj: object): boolean {
  * has a different `Object.prototype` and simply takes the full path.
  * @internal
  */
-function isOrdinaryPrototype(prototype: object | null): boolean {
+function isOrdinaryPrototype(prototype: object): boolean {
 	return (
-		prototype === Object.prototype ||
-		prototype === Array.prototype ||
-		prototype === null ||
-		WALKABLE_PROTOTYPES.has(prototype)
+		prototype === Object.prototype || prototype === Array.prototype || isRemembered(WALKABLE_PROTOTYPES, prototype)
 	);
+}
+
+/**
+ * Whether the prototype was remembered, and still extends what it extended then. A class's
+ * place in a prototype chain decides which built-in its instances are, and that chain can be
+ * changed after the fact (`Object.setPrototypeOf(Legacy.prototype, Date.prototype)`). A
+ * remembered answer is only used while the class's parent is the same.
+ * @internal
+ */
+function isRemembered(remembered: WeakMap<object, object | null>, prototype: object): boolean {
+	// `undefined` when absent, and a parent is never `undefined`.
+	return remembered.get(prototype) === (Object.getPrototypeOf(prototype) as object | null);
 }
 
 /**
@@ -525,17 +574,47 @@ function isOrdinaryPrototype(prototype: object | null): boolean {
  * @returns The copy wrapped in an object, or `null` when the value is to be walked as usual.
  * @internal
  */
-function cloneWithoutWalking(obj: object): { copy: object } | null {
+function cloneWithoutWalking(obj: object, seen: WeakMap<object, unknown>): { copy: object } | null {
 	const own = cloneWithOwnMethod(obj);
 	if (own !== null) {
 		return { copy: own };
+	}
+	// Before the remembered-class shortcut: this asks the value itself, through its internal
+	// slots, and a prototype says nothing about those. An object that only has a typed
+	// array's prototype (a stub) is not a typed array, and must not decide how real ones are
+	// copied.
+	if (ArrayBuffer.isView(obj)) {
+		return { copy: cloneView(obj) };
 	}
 	const prototype = Object.getPrototypeOf(obj) as object | null;
 	if (prototype === null || isOrdinaryPrototype(prototype)) {
 		return null;
 	}
-	const builtIn = cloneBuiltIn(obj, prototype);
-	return builtIn === null ? null : { copy: builtIn };
+	const builtIn = cloneBuiltIn(obj);
+	if (builtIn === null) {
+		// None of the checks matched, and each looks at the prototype chain only, so the
+		// answer holds for every instance of this class. Remembering it keeps a list of a
+		// thousand `Order` instances from running the whole series a thousand times.
+		WALKABLE_PROTOTYPES.set(prototype, Object.getPrototypeOf(prototype) as object | null);
+		return null;
+	}
+	if (builtIn !== obj) {
+		seen.set(obj, builtIn);
+		asSubclassOf(builtIn, obj, seen);
+	}
+	return { copy: builtIn };
+}
+
+/**
+ * Copies a typed array (of its own kind, with its own buffer - a `Buffer` stays a `Buffer`)
+ * or a `DataView`.
+ * @internal
+ */
+function cloneView(obj: ArrayBufferView): object {
+	if (obj instanceof DataView) {
+		return new DataView(obj.buffer.slice(obj.byteOffset, obj.byteOffset + obj.byteLength));
+	}
+	return sliceTypedArray.call(obj);
 }
 
 /**
@@ -555,37 +634,26 @@ function cloneWithoutWalking(obj: object): { copy: object } | null {
  * is not one of these built-ins
  * @internal
  */
-function cloneBuiltIn(obj: object, prototype: object): object | null {
+function cloneBuiltIn(obj: object): object | null {
 	if (obj instanceof Date) {
-		return keepPrototype(new Date(obj.getTime()), obj);
+		return new Date(obj.getTime());
 	}
 	if (obj instanceof RegExp) {
-		return keepPrototype(new RegExp(obj.source, obj.flags), obj);
-	}
-	if (ArrayBuffer.isView(obj)) {
-		if (obj instanceof DataView) {
-			return new DataView(obj.buffer.slice(obj.byteOffset, obj.byteOffset + obj.byteLength));
-		}
-		return sliceTypedArray.call(obj);
+		return new RegExp(obj.source, obj.flags);
 	}
 	if (obj instanceof ArrayBuffer) {
 		return obj.slice(0);
 	}
 	if (isInstanceOfGlobal(obj, "URL")) {
-		return keepPrototype(new URL((obj as URL).href), obj);
+		return new URL((obj as URL).href);
 	}
 	if (isInstanceOfGlobal(obj, "URLSearchParams")) {
-		return keepPrototype(new URLSearchParams((obj as URLSearchParams).toString()), obj);
+		return new URLSearchParams((obj as URLSearchParams).toString());
 	}
 	if (UNCOPYABLE_GLOBALS.some((name) => isInstanceOfGlobal(obj, name))) {
 		SHARED_VALUES.add(obj);
 		return obj;
 	}
-	// Every check above looks at the prototype chain or at the value's internal slots, and
-	// for a class that is none of these built-ins the answer is the same for each instance.
-	// Remembering the class keeps a list of a thousand `Order` instances from running the
-	// whole series a thousand times.
-	WALKABLE_PROTOTYPES.add(prototype);
 	return null;
 }
 
@@ -713,15 +781,41 @@ export function deepHarden<V>(obj: V, mode: "freeze" | "seal", seen: WeakSet<obj
 		}
 	}
 
-	for (const key of Object.getOwnPropertyNames(obj)) {
-		const descriptor = Object.getOwnPropertyDescriptor(obj, key);
-		// Getters are left alone; reading one here could run arbitrary user code.
-		if (descriptor && "value" in descriptor) {
-			deepHarden(descriptor.value, mode, seen);
-		}
-	}
+	hardenOwnValues(obj, mode, seen);
 
 	return mode === "freeze" ? Object.freeze(obj) : Object.seal(obj);
+}
+
+/**
+ * Whether the getter is one the class builder left behind; see {@link LEFTOVER_GETTERS}.
+ * @internal
+ */
+function isLeftoverGetter(getter: unknown): boolean {
+	return typeof getter === "function" && LEFTOVER_GETTERS.has(getter);
+}
+
+/**
+ * The property half of `deepHarden`: hardens the value of every own property, symbol-keyed
+ * ones included - a symbol-keyed value is part of what was built.
+ *
+ * A getter is left alone, because reading one could run arbitrary user code. The one
+ * exception is a getter the class builder left behind (see {@link LEFTOVER_GETTERS}), which
+ * stands in for a plain property.
+ * @internal
+ */
+function hardenOwnValues(obj: object, mode: "freeze" | "seal", seen: WeakSet<object>): void {
+	for (const key of Reflect.ownKeys(obj)) {
+		const descriptor = Object.getOwnPropertyDescriptor(obj, key);
+		if (descriptor === undefined) {
+			continue;
+		}
+		if ("value" in descriptor) {
+			deepHarden(descriptor.value, mode, seen);
+			// oxlint-disable-next-line typescript/unbound-method -- only compared, never called detached
+		} else if (isLeftoverGetter(descriptor.get)) {
+			deepHarden((obj as Record<PropertyKey, unknown>)[key], mode, seen);
+		}
+	}
 }
 
 /**

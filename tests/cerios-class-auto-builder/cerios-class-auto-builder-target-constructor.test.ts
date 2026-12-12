@@ -236,9 +236,10 @@ describe("CeriosClassAutoBuilder - what the target constructor may do with its i
 	});
 });
 
-// A constructor that freezes the data it is given, or copies its property descriptors, would
-// keep the accessors the builder uses to see which keys the constructor reads. Such a class
-// is built from plain data instead.
+// The builder sees which values a constructor reads by putting accessors on the data object
+// while the constructor runs, and takes them off again afterwards. A constructor that freezes
+// or seals that object, or copies its property descriptors, makes some of them permanent.
+// The class is still constructed exactly once, and what it built behaves as it did before.
 describe("target constructor that keeps the data object", () => {
 	/** The value-object pattern: the constructor freezes its props and keeps them. */
 	class Money {
@@ -270,6 +271,19 @@ describe("target constructor that keeps the data object", () => {
 
 	class MirrorBuilder extends CeriosClassAutoBuilder(Mirror) {}
 
+	/** Copies the property descriptors of its data into an object of its own. */
+	class Snapshot {
+		readonly state: { name?: string; nested?: { value: number } };
+		name!: string;
+		nested!: { value: number };
+
+		constructor(data?: Partial<Snapshot>) {
+			this.state = Object.create(Object.prototype, Object.getOwnPropertyDescriptors(data ?? {})) as Snapshot["state"];
+		}
+	}
+
+	class SnapshotBuilder extends CeriosClassAutoBuilder(Snapshot) {}
+
 	/** Keeps the data without freezing it: the accessors can be turned back. */
 	class Keeper {
 		static constructed = 0;
@@ -284,20 +298,88 @@ describe("target constructor that keeps the data object", () => {
 
 	class KeeperBuilder extends CeriosClassAutoBuilder(Keeper) {}
 
+	/** Freezes its data, and refuses to be constructed twice for the same id. */
+	class Account {
+		static readonly byId = new Map<number, Account>();
+		readonly props: Readonly<Partial<Account>>;
+		id!: number;
+
+		constructor(data: Partial<Account> = {}) {
+			if (data.id !== undefined) {
+				if (Account.byId.has(data.id)) {
+					throw new Error(`duplicate account id ${data.id}`);
+				}
+				Account.byId.set(data.id, this);
+			}
+			this.props = Object.freeze(data);
+		}
+	}
+
+	class AccountBuilder extends CeriosClassAutoBuilder(Account) {}
+
+	/** Freezes its data and derives a value from it. */
+	class User {
+		first: string;
+		last: string;
+		fullName: string;
+
+		constructor(data: Partial<User> = {}) {
+			Object.freeze(data);
+			this.first = data.first ?? "";
+			this.last = data.last ?? "";
+			this.fullName = `${this.first} ${this.last}`;
+		}
+	}
+
+	class UserBuilder extends CeriosClassAutoBuilder(User) {}
+
+	/** Freezes its data only when asked to, and numbers its instances. */
+	class Doc {
+		static revisions = 0;
+		readonly kept: Partial<Doc>;
+		locked?: boolean;
+		revision: number;
+
+		constructor(data: Partial<Doc> = {}) {
+			if (data.locked) {
+				Object.freeze(data);
+			}
+			this.kept = data;
+			this.revision = ++Doc.revisions;
+		}
+	}
+
+	class DocBuilder extends CeriosClassAutoBuilder(Doc) {}
+
 	function money(): Money {
 		return new MoneyBuilder().amount(5).currency("EUR").tags(["a"]).build();
 	}
 
-	it("gives a frozen data object plain, read-only properties", () => {
+	it("constructs the class exactly once per build, from the first build on", () => {
+		Money.constructed = 0;
+
+		money();
+		money();
+
+		expect(Money.constructed).toBe(2);
+	});
+
+	it("builds a class whose constructor registers the instance and rejects a second one", () => {
+		const first = new AccountBuilder().id(1).build();
+		const second = new AccountBuilder().id(2).build();
+
+		expect(Account.byId.get(1)).toBe(first);
+		expect(Account.byId.get(2)).toBe(second);
+		expect(Account.byId.size).toBe(2);
+	});
+
+	it("keeps a frozen data object frozen: reads work, writes are refused", () => {
 		const built = money();
 
 		expect(Object.isFrozen(built.props)).toBe(true);
-		expect(Object.getOwnPropertyDescriptor(built.props, "amount")).toEqual({
-			value: 5,
-			writable: false,
-			enumerable: true,
-			configurable: false,
-		});
+		expect(built.props).toEqual({ amount: 5, currency: "EUR", tags: ["a"] });
+		expect({ ...built.props }).toEqual({ amount: 5, currency: "EUR", tags: ["a"] });
+		expect(JSON.stringify(built.props)).toBe('{"amount":5,"currency":"EUR","tags":["a"]}');
 		expect(() => {
 			(built.props as Partial<Money>).amount = 99;
 		}).toThrow(TypeError);
@@ -307,20 +389,33 @@ describe("target constructor that keeps the data object", () => {
 	it("builds the same values as before for such a class", () => {
 		const built = money();
 
-		expect(built.props).toEqual({ amount: 5, currency: "EUR", tags: ["a"] });
 		expect(built.amount).toBe(5);
 		expect(built.currency).toBe("EUR");
 		expect(built.tags).toEqual(["a"]);
 	});
 
-	it("constructs such a class once per build, after the first build found it out", () => {
-		money();
-		Money.constructed = 0;
+	it("deep-freezes the values inside a frozen data object", () => {
+		const built = new MoneyBuilder().amount(5).currency("EUR").tags(["a"]).buildDeepFrozen();
 
-		money();
-		money();
+		expect(Object.isFrozen(built.props.tags)).toBe(true);
+		expect(() => (built.props.tags as string[]).push("b")).toThrow(TypeError);
+	});
 
-		expect(Money.constructed).toBe(2);
+	it("still assigns a value the constructor never read, and keeps one it derived", () => {
+		const overridden = new UserBuilder().first("A").last("B").fullName("Override").build();
+		const derived = new UserBuilder().first("A").last("B").buildUnsafe();
+
+		expect(overridden.fullName).toBe("Override");
+		expect(derived.fullName).toBe("A B");
+	});
+
+	it("gives the same result whatever was built before", () => {
+		const before = new DocBuilder().revision(999).build().revision;
+		new DocBuilder().locked(true).revision(1).build();
+		const after = new DocBuilder().revision(999).build().revision;
+
+		expect(before).toBe(999);
+		expect(after).toBe(999);
 	});
 
 	it("gives an instance that copied the descriptors plain properties, frozen all the way down", () => {
@@ -338,7 +433,21 @@ describe("target constructor that keeps the data object", () => {
 		}).toThrow(TypeError);
 	});
 
-	it("still constructs once, with plain properties, when the data is kept but not frozen", () => {
+	it("keeps descriptors copied elsewhere readable, and read-only once deep-frozen", () => {
+		const open = new SnapshotBuilder().name("a").nested({ value: 1 }).build();
+		const frozen = new SnapshotBuilder().name("a").nested({ value: 1 }).buildDeepFrozen();
+
+		open.state.name = "changed";
+		expect(open.state.name).toBe("changed");
+		expect(frozen.state.name).toBe("a");
+		expect(Object.isFrozen(frozen.state.nested)).toBe(true);
+		expect(() => {
+			(frozen.state as { name?: string }).name = "changed";
+		}).toThrow(TypeError);
+		expect(frozen.state.name).toBe("a");
+	});
+
+	it("constructs once, with plain properties, when the data is kept but not frozen", () => {
 		Keeper.constructed = 0;
 
 		const built = new KeeperBuilder().name("a").build();

@@ -80,6 +80,22 @@ class Job {
 class JobBuilder extends CeriosClassAutoBuilder(Job) {}
 
 describe("copying a Map or Set subclass that overrides set() or add()", () => {
+	it("carries the fields a subclass adds, so its own methods keep working on the copy", () => {
+		const seen = new NotifyingSet();
+		const heard: string[] = [];
+		seen.listeners.push((value) => heard.push(value));
+		seen.add("x");
+
+		const built = new HolderBuilder().seen(seen).build();
+		built.seen?.add("y");
+
+		expect(built.seen?.listeners).toHaveLength(1);
+		expect(built.seen?.listeners).not.toBe(seen.listeners);
+		expect([...(built.seen ?? [])]).toEqual(["x", "y"]);
+		expect(heard).toEqual(["x", "y"]);
+		expect(seen.has("y")).toBe(false);
+	});
+
 	it("fills the copy without running the subclass's override", () => {
 		// Filled after construction: `new BoundedMap([...])` would call the override before
 		// the class's own fields exist, which is the same problem in the class itself.
@@ -138,6 +154,80 @@ describe("builderClone", () => {
 	});
 });
 
+describe("copying a typed array after an object that only has a typed array's prototype", () => {
+	it("still gives a working typed array, Buffer and DataView", () => {
+		const stubs = {
+			bytes: Object.create(Uint8Array.prototype) as object,
+			view: Object.create(DataView.prototype) as object,
+		};
+		deepClone(stubs);
+
+		const copy = deepClone({ bytes: new Uint8Array([1, 2, 3]), view: new DataView(new ArrayBuffer(4)) });
+
+		expect(ArrayBuffer.isView(copy.bytes)).toBe(true);
+		expect(copy.bytes.length).toBe(3);
+		expect(copy.view.byteLength).toBe(4);
+	});
+
+	it("copies by what a value is now, when a class was given another parent after a first copy", () => {
+		class Legacy {
+			label = "x";
+		}
+		deepClone(new Legacy());
+		Object.setPrototypeOf(Legacy.prototype, Map.prototype);
+		const reparented = Object.setPrototypeOf(new Map([["k", 1]]), Legacy.prototype) as Map<string, number>;
+
+		const copy = deepClone(reparented);
+
+		expect(copy).not.toBe(reparented);
+		expect(Map.prototype.get.call(copy, "k")).toBe(1);
+	});
+});
+
+describe("a builder seeded with an instance whose builderClone returns itself", () => {
+	class Shared {
+		entries: string[] = [];
+
+		constructor(data?: Partial<Shared>) {
+			if (data) {
+				Object.assign(this, data);
+			}
+		}
+
+		[builderClone](): this {
+			return this;
+		}
+	}
+
+	class SharedBuilder extends CeriosClassAutoBuilder(Shared) {}
+
+	it("builds from its own copy of that instance, so a deep freeze does not reach the caller's", () => {
+		const mine = new Shared({ entries: ["a"] });
+
+		const built = SharedBuilder.from(mine).buildDeepFrozen();
+		const seeded = new SharedBuilder(mine).buildPartial();
+
+		expect(built).not.toBe(mine);
+		expect(built.entries).not.toBe(mine.entries);
+		expect(seeded).not.toBe(mine);
+		expect(seeded.entries).not.toBe(mine.entries);
+		expect(() => mine.entries.push("b")).not.toThrow();
+		expect(built.entries).toEqual(["a"]);
+	});
+});
+
+describe("buildDeepFrozen() reaches a value under a symbol key", () => {
+	it("freezes it like any other property", () => {
+		const tag = Symbol("tag");
+		const seed = { [tag]: { inner: { value: 1 } } } as Holder;
+
+		const frozen = new HolderBuilder(seed).buildDeepFrozen() as Record<symbol, { inner: { value: number } }>;
+
+		expect(Object.isFrozen(frozen[tag])).toBe(true);
+		expect(Object.isFrozen(frozen[tag].inner)).toBe(true);
+	});
+});
+
 describe("buildDeepFrozen() and buildDeepSealed() leave shared values alone", () => {
 	it("does not freeze a value that builderClone hands back as it is", () => {
 		const registry = new Registry();
@@ -191,11 +281,21 @@ describe("Path for types that only look like a built-in", () => {
 		byteOffset: number;
 	}
 
+	/** Stands in for `BigInt64Array` and `Float16Array`, which this project's `lib` does not have. */
+	type FutureTypedArray = ArrayBufferView & {
+		readonly BYTES_PER_ELEMENT: number;
+		readonly length: number;
+		at(index: number): bigint | undefined;
+	};
+
 	interface Page {
 		alert: Alert;
 		chunk: Chunk;
 		failure: Error;
 		bytes: Uint8Array;
+		ids: FutureTypedArray;
+		tags: ReadonlyArray<string>;
+		pair: readonly [string, number];
 	}
 
 	it("still offers the nested paths of a type with name and message, or with buffer fields", () => {
@@ -205,9 +305,19 @@ describe("Path for types that only look like a built-in", () => {
 		expectTypeOf<"failure.message">().toExtend<Path<Page>>();
 	});
 
-	it("still stops at a real typed array", () => {
+	it("still stops at a real typed array, including the ones that cannot be named in every lib", () => {
 		expectTypeOf<"bytes">().toExtend<Path<Page>>();
 		expectTypeOf<"bytes.length">().not.toExtend<Path<Page>>();
+		expectTypeOf<"ids">().toExtend<Path<Page>>();
+		expectTypeOf<"ids.length">().not.toExtend<Path<Page>>();
+		expectTypeOf<"ids.buffer.byteLength">().not.toExtend<Path<Page>>();
+	});
+
+	it("stops at a read-only array and a read-only tuple, as at any array", () => {
+		expectTypeOf<"tags">().toExtend<Path<Page>>();
+		expectTypeOf<"tags.length">().not.toExtend<Path<Page>>();
+		expectTypeOf<"pair">().toExtend<Path<Page>>();
+		expectTypeOf<"pair.length">().not.toExtend<Path<Page>>();
 	});
 
 	it("accepts such a path as a runtime required field", () => {

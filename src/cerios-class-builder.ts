@@ -3,7 +3,9 @@ import {
 	BuildableThis,
 	assertSafeKey,
 	assertSafePath,
+	LEFTOVER_GETTERS,
 	deepClone,
+	deepCloneState,
 	deepEquals,
 	deepHarden,
 	findMissingRequiredFields,
@@ -138,9 +140,24 @@ function probeDefaults(ctor: ClassConstructor<object>): Record<string, unknown> 
  *
  * Each own property of `data` is temporarily replaced by an accessor that notes the read and
  * hands back the value. Accessors rather than a `Proxy`, because a constructor may pass the
- * data to `structuredClone`, which rejects a proxy. The setter lets a constructor normalise
- * its input in place (`data.name = data.name.trim()`). The plain properties are put back
- * before this returns, so a constructor that keeps the data object keeps an ordinary one.
+ * data to `structuredClone`, which rejects a proxy. The plain properties are put back before
+ * this returns, so a constructor that keeps the data object keeps an ordinary one.
+ *
+ * The class is constructed exactly once. A constructor can make an accessor permanent - by
+ * freezing or sealing the data (`this.props = Object.freeze(data)`), or by copying its
+ * property descriptors somewhere - and constructing again from untouched data would repeat
+ * whatever else the constructor does (register the instance, take the next id). So an
+ * accessor that has to stay is made to behave as the data property it stands in for:
+ *
+ * - It stops recording once the constructor has returned.
+ * - Its setter refuses a write when the object it sits on is frozen, as a data property
+ *   would. (An object that was sealed, and holds nothing but these accessors, is
+ *   indistinguishable from a frozen one and is treated as frozen.)
+ * - The deep freeze and deep seal look through it: see `LEFTOVER_GETTERS`.
+ * - A copy that landed on the instance itself is turned back into a plain property.
+ *
+ * What remains visible is the property descriptor, which shows an accessor where a data
+ * property would be.
  *
  * `data` must be private to the caller - it is modified in place.
  *
@@ -151,9 +168,10 @@ function probeDefaults(ctor: ClassConstructor<object>): Record<string, unknown> 
 function constructRecordingReads<T extends object>(
 	ctor: ClassConstructor<T>,
 	data: Partial<T>,
-): { instance: T; readKeys: ReadonlySet<PropertyKey> } | null {
+): { instance: T; readKeys: ReadonlySet<PropertyKey> } {
 	const readKeys = new Set<PropertyKey>();
 	const tracked: Array<{ key: string | symbol; getter: () => unknown; current: () => unknown }> = [];
+	let recording = true;
 
 	for (const key of ownEnumerableKeys(data)) {
 		const descriptor = Object.getOwnPropertyDescriptor(data, key);
@@ -165,87 +183,62 @@ function constructRecordingReads<T extends object>(
 		}
 		let value: unknown = descriptor.value;
 		const getter = (): unknown => {
-			readKeys.add(key);
+			if (recording) {
+				readKeys.add(key);
+			}
 			return value;
 		};
 		Object.defineProperty(data, key, {
 			enumerable: true,
 			configurable: true,
 			get: getter,
-			set: (next: unknown) => {
+			// Lets a constructor normalise its input in place (`data.name = data.name.trim()`).
+			set(this: object, next: unknown): void {
+				if (Object.isFrozen(this)) {
+					throw new TypeError(`Cannot assign to read only property '${String(key)}' of object`);
+				}
 				value = next;
 			},
 		});
 		tracked.push({ key, getter, current: () => value });
 	}
 
-	let instance: T;
-	let restored = true;
+	let instance: T | undefined;
 	try {
 		instance = new ctor(data);
+		return { instance, readKeys };
 	} finally {
+		recording = false;
 		for (const { key, getter, current } of tracked) {
-			const descriptor = Object.getOwnPropertyDescriptor(data, key);
-			// Nothing to do when the constructor deleted or redefined the property.
-			if (descriptor?.get !== getter) {
-				continue;
-			}
-			if (descriptor.configurable) {
-				Object.defineProperty(data, key, { value: current(), writable: true, enumerable: true, configurable: true });
-			} else {
-				// The constructor froze or sealed the data: the accessor is there to stay.
-				restored = false;
+			const stillOnData = restoreDataProperty(data, key, getter, current());
+			// A constructor that copies the data's property descriptors onto itself copies
+			// the accessors with them.
+			const stillOnInstance = instance !== undefined && restoreDataProperty(instance, key, getter, current());
+			if (stillOnData || stillOnInstance) {
+				LEFTOVER_GETTERS.add(getter);
 			}
 		}
 	}
-	// A constructor that copies the data's property descriptors onto the instance copies the
-	// accessors with them.
-	const copied = tracked.some(({ key, getter }) => Object.getOwnPropertyDescriptor(instance, key)?.get === getter);
-	if (!restored || copied) {
-		return null;
-	}
-	// Every accessor is gone at this point, so nothing can add to the set any more.
-	return { instance, readKeys };
 }
 
 /**
- * Classes whose constructor keeps the read-tracking accessors: it freezes or seals the data
- * it is given (`this.props = Object.freeze(data)`), or copies its property descriptors. An
- * accessor that cannot be turned back into a plain property would stay on the built instance:
- * a "frozen" object whose setter still accepts writes, and values the deep freeze skips
- * because it does not run getters. Such a class is built from plain data instead.
+ * Turns a read-tracking accessor back into the plain property it replaced.
+ *
+ * @returns `true` when the accessor is still there because the object no longer allows the
+ * change (it was frozen or sealed); `false` when the property is plain again, or was deleted
+ * or redefined by the constructor
  * @internal
  */
-const UNTRACKABLE_CONSTRUCTORS = new WeakSet<object>();
-
-/**
- * Constructs the target class from a private copy of the builder's data, and reports which
- * keys the constructor read.
- *
- * Reads are recorded with {@link constructRecordingReads}. When that leaves traces it cannot
- * remove, the instance is dropped and the class is constructed again from untouched data -
- * once; the class is remembered and constructed plainly from then on. Without a record,
- * every key counts as read, which leaves the decision to the default-probe rules in
- * `shouldAssign`, as for a key that cannot be observed.
- *
- * @param ctor - The target class
- * @param copyData - Returns a fresh private copy of the builder's data on each call
- * @internal
- */
-function constructFromData<T extends object>(
-	ctor: ClassConstructor<T>,
-	copyData: () => Partial<T>,
-): { instance: T; data: Partial<T>; readKeys: ReadonlySet<PropertyKey> } {
-	if (!UNTRACKABLE_CONSTRUCTORS.has(ctor)) {
-		const data = copyData();
-		const recorded = constructRecordingReads(ctor, data);
-		if (recorded !== null) {
-			return { instance: recorded.instance, data, readKeys: recorded.readKeys };
-		}
-		UNTRACKABLE_CONSTRUCTORS.add(ctor);
+function restoreDataProperty(holder: object, key: string | symbol, getter: () => unknown, value: unknown): boolean {
+	const descriptor = Object.getOwnPropertyDescriptor(holder, key);
+	if (descriptor?.get !== getter) {
+		return false;
 	}
-	const data = copyData();
-	return { instance: new ctor(data), data, readKeys: new Set<PropertyKey>(ownEnumerableKeys(data)) };
+	if (!descriptor.configurable) {
+		return true;
+	}
+	Object.defineProperty(holder, key, { value, writable: true, enumerable: descriptor.enumerable, configurable: true });
+	return false;
 }
 
 /**
@@ -627,7 +620,7 @@ type PathImpl<
 	K extends keyof DataPropertiesOnly<T> = keyof DataPropertiesOnly<T>,
 > = K extends string | number
 	? NonNullable<DataPropertiesOnly<T>[K]> extends object
-		? NonNullable<DataPropertiesOnly<T>[K]> extends Array<unknown> | PathLeaf
+		? NonNullable<DataPropertiesOnly<T>[K]> extends ReadonlyArray<unknown> | PathLeaf
 			? K
 			: Seen["length"] extends MaxPathDepth
 				? K
@@ -829,7 +822,8 @@ export class CeriosClassBuilder<T extends object> {
 		// alias the builder's own nested state, so mutating the result mutated the builder -
 		// and `buildDeepFrozen()` froze the builder in place, silently dropping every later
 		// write. The object builder does the same through `snapshot()`.
-		const { instance, data, readKeys } = constructFromData(ctor, () => deepClone(this._actual));
+		const data = deepCloneState(this._actual);
+		const { instance, readKeys } = constructRecordingReads(ctor, data);
 
 		// The write-path guards keep getter-only accessor keys out of the state; filtering
 		// here as well keeps [[Set]] from ever reaching a get-only accessor (which throws a
@@ -936,7 +930,7 @@ export class CeriosClassBuilder<T extends object> {
 		}
 		const newBuilder = this.createBuilder({
 			...this._actual,
-			...deepClone(props),
+			...deepCloneState(props),
 		});
 		return newBuilder as ClassBuilderWithProperty<this, T, K>;
 	}
@@ -976,7 +970,7 @@ export class CeriosClassBuilder<T extends object> {
 		const keys = (path as string).split(".");
 		// Only the root key lands on the target class; deeper segments live on nested values.
 		assertNotGetterOnly(this.getClassConstructor(), keys[0]);
-		const newActual = deepClone(this._actual);
+		const newActual = deepCloneState(this._actual);
 
 		let current = newActual as Record<string, unknown>;
 		for (let i = 0; i < keys.length - 1; i++) {
@@ -1117,7 +1111,7 @@ export class CeriosClassBuilder<T extends object> {
 		}
 		// A copy, not the live state: a validator that changes what it is given (sorting an
 		// array in place is enough) must not change the builder.
-		return runValidatorsAgainst(this._validators, deepClone(this._actual), onInstance);
+		return runValidatorsAgainst(this._validators, deepCloneState(this._actual), onInstance);
 	}
 
 	/**
@@ -1306,7 +1300,7 @@ export class CeriosClassBuilder<T extends object> {
 	buildPartial(): Partial<T> {
 		// Deep-copied, not returned live: a shallow spread still let a caller reach into a
 		// nested object and mutate the builder through it.
-		return deepClone(this._actual);
+		return deepCloneState(this._actual);
 	}
 
 	/**
@@ -1385,7 +1379,7 @@ export class CeriosClassBuilder<T extends object> {
 		classConstructor: ClassConstructor<T>,
 		instance: T,
 	): InstanceType<B> {
-		const clonedData = deepClone(instance);
+		const clonedData = deepCloneState(instance);
 		return new this(classConstructor, clonedData) as InstanceType<B>;
 	}
 
@@ -1403,7 +1397,7 @@ export class CeriosClassBuilder<T extends object> {
 	 * ```
 	 */
 	clone(): this {
-		const clonedData = deepClone(this._actual);
+		const clonedData = deepCloneState(this._actual);
 		return this.createBuilder(clonedData);
 	}
 }

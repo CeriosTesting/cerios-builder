@@ -9,7 +9,7 @@ import {
 	assertBuilderInit,
 	autoSetterHandler,
 	createBuilderCopy,
-	deepClone,
+	deepCloneState,
 	toRequiredPaths,
 } from "./auto-builder-core";
 import { BuilderWithProperty, CeriosBuilder, InternalBuilderBrand, Path } from "./cerios-builder";
@@ -177,7 +177,7 @@ class AutoBuilderRuntime<T extends object> extends CeriosBuilder<T> {
 		// The seed is copied: the caller keeps the object it passed in, and changing it later
 		// must not change what this builder builds. `from()` has always copied; this makes
 		// `new Builder(seed)` do the same.
-		const seed = deepClone(data);
+		const seed = deepCloneState(data);
 		if (initOrRequiredFields !== undefined && !Array.isArray(initOrRequiredFields)) {
 			const init = initOrRequiredFields as BuilderInit<T, Path<T>>;
 			assertBuilderInit(init);

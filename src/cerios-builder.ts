@@ -4,6 +4,7 @@ import {
 	assertSafeKey,
 	assertSafePath,
 	deepClone,
+	deepCloneState,
 	deepHarden,
 	findMissingRequiredFields,
 	pickRequiredRoots,
@@ -301,7 +302,7 @@ export type BuilderComposerFromFactory<F extends (...args: never[]) => unknown> 
  */
 type PathImpl<T, Seen extends unknown[] = [T], K extends keyof T = keyof T> = K extends string | number
 	? NonNullable<T[K]> extends object
-		? NonNullable<T[K]> extends Array<unknown> | PathLeaf
+		? NonNullable<T[K]> extends ReadonlyArray<unknown> | PathLeaf
 			? K
 			: Seen["length"] extends MaxPathDepth
 				? K
@@ -490,7 +491,7 @@ export abstract class CeriosBuilder<T extends object> {
 		}
 		// A copy, not the live state: a validator that changes what it is given (sorting an
 		// array in place is enough) must not change the builder.
-		return runValidatorsAgainst(this._validators, deepClone(this._actual));
+		return runValidatorsAgainst(this._validators, deepCloneState(this._actual));
 	}
 
 	/**
@@ -629,7 +630,7 @@ export abstract class CeriosBuilder<T extends object> {
 		return this.instantiateBuilder(
 			{
 				...this._actual,
-				...deepClone(props),
+				...deepCloneState(props),
 			},
 			this._requiredFields,
 			this._validators,
@@ -654,7 +655,7 @@ export abstract class CeriosBuilder<T extends object> {
 	protected setNestedProperty<P extends Path<T>>(path: P, value: PathValue<T, P>): BuilderWithProperty<this, T, P> {
 		assertSafePath(path as string);
 		const keys = (path as string).split(".");
-		const newActual = deepClone(this._actual);
+		const newActual = deepCloneState(this._actual);
 
 		let current = newActual as Record<string, unknown>;
 		for (let i = 0; i < keys.length - 1; i++) {
@@ -792,7 +793,7 @@ export abstract class CeriosBuilder<T extends object> {
 	 * `buildFrozen()` was worse: it froze the builder's own state in place.
 	 */
 	private snapshot(): T {
-		return deepClone(this._actual) as T;
+		return deepCloneState(this._actual) as T;
 	}
 
 	/**
@@ -830,7 +831,7 @@ export abstract class CeriosBuilder<T extends object> {
 	buildPartial(): Partial<T> {
 		// Deep-copied, not returned live: a shallow spread still let a caller reach into a
 		// nested object and mutate the builder through it.
-		return deepClone(this._actual);
+		return deepCloneState(this._actual);
 	}
 
 	/**
@@ -860,7 +861,7 @@ export abstract class CeriosBuilder<T extends object> {
 		instance: T,
 	): InstanceType<B> & InternalBuilderBrand<T>;
 	static from<T extends object, B extends new (data: Partial<T>) => unknown>(this: B, instance: T): InstanceType<B> {
-		const clonedData = deepClone(instance);
+		const clonedData = deepCloneState(instance);
 		return new this(clonedData) as InstanceType<B>;
 	}
 
@@ -878,7 +879,7 @@ export abstract class CeriosBuilder<T extends object> {
 	 * ```
 	 */
 	clone(): this {
-		const clonedData = deepClone(this._actual);
+		const clonedData = deepCloneState(this._actual);
 		return this.instantiateBuilder(clonedData, this._requiredFields, this._validators);
 	}
 

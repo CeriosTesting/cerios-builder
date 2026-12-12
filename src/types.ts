@@ -187,7 +187,7 @@ export type IfEquals<X, Y, A, B> = (<V>() => V extends X ? 1 : 2) extends <V>() 
  * The test is by assignability, so only types a data type cannot be mistaken for are listed.
  * `Error` is left out on purpose: `{ name: string; message: string }` is assignable to it, and
  * that describes plenty of ordinary data. `ArrayBufferView` is left out for the same reason
- * (`buffer`, `byteLength`, `byteOffset`); the typed arrays are listed one by one instead.
+ * (`buffer`, `byteLength`, `byteOffset`); see {@link TypedArrayLike}.
  * @internal
  */
 export type PathLeaf =
@@ -200,16 +200,20 @@ export type PathLeaf =
 	| Promise<unknown>
 	| ArrayBuffer
 	| DataView
-	| Int8Array
-	| Uint8Array
-	| Uint8ClampedArray
-	| Int16Array
-	| Uint16Array
-	| Int32Array
-	| Uint32Array
-	| Float32Array
-	| Float64Array
+	| TypedArrayLike
 	| ((...args: never[]) => unknown);
+
+/**
+ * Every typed array, described by what they have in common rather than by name. The newer
+ * ones (`BigInt64Array`, `Float16Array`) do not exist in every `lib` a consumer compiles
+ * with, so they cannot be named here; and `ArrayBufferView` alone is too little, because
+ * ordinary data with `buffer`, `byteLength` and `byteOffset` fields would match it.
+ * @internal
+ */
+export type TypedArrayLike = ArrayBufferView & {
+	readonly BYTES_PER_ELEMENT: number;
+	readonly length: number;
+};
 
 /**
  * Whether V is, exactly, one of the types in the tuple Seen.

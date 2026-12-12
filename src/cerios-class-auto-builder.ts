@@ -9,7 +9,7 @@ import {
 	assertBuilderInit,
 	autoSetterHandler,
 	createBuilderCopy,
-	deepClone,
+	deepCloneState,
 	toRequiredPaths,
 } from "./auto-builder-core";
 import {
@@ -255,7 +255,7 @@ export function CeriosClassAutoBuilder<T extends object>(
 				const required = init.requiredFields === undefined ? undefined : new Set(toRequiredPaths(init.requiredFields));
 				// The seed is copied: the caller keeps the object it passed in, and changing it
 				// later must not change what this builder builds.
-				super(classConstructor, deepClone(dataOrConstructor ?? {}), init.validators, required);
+				super(classConstructor, deepCloneState(dataOrConstructor ?? {}), init.validators, required);
 			}
 			// The assertion drives Proxy's generic inference to `this`; without it tsc infers
 			// `object` from the handler and rejects the constructor return type (TS2409).
@@ -295,7 +295,7 @@ export function CeriosClassAutoBuilder<T extends object>(
 	} & (new (data?: Partial<T>) => unknown);
 
 	Runtime.from = function <R>(this: new (data?: Partial<T>) => R, instance: T): R {
-		return new this(deepClone(instance));
+		return new this(deepCloneState(instance));
 	};
 
 	RUNTIME_CACHE.set(classConstructor, ClassAutoBuilderRuntime as unknown as ClassAutoBuilderConstructor<object>);
