@@ -235,3 +235,121 @@ describe("CeriosClassAutoBuilder - what the target constructor may do with its i
 		expect(Object.getOwnPropertyDescriptor(builder.buildPartial(), "name")).toHaveProperty("value");
 	});
 });
+
+// A constructor that freezes the data it is given, or copies its property descriptors, would
+// keep the accessors the builder uses to see which keys the constructor reads. Such a class
+// is built from plain data instead.
+describe("target constructor that keeps the data object", () => {
+	/** The value-object pattern: the constructor freezes its props and keeps them. */
+	class Money {
+		static constructed = 0;
+		readonly props: Readonly<Partial<Money>>;
+		amount!: number;
+		currency!: string;
+		tags!: string[];
+
+		constructor(data?: Partial<Money>) {
+			Money.constructed++;
+			this.props = Object.freeze(data ?? {});
+		}
+	}
+
+	class MoneyBuilder extends CeriosClassAutoBuilder(Money) {}
+
+	/** Copies the property descriptors of its data onto itself. */
+	class Mirror {
+		name!: string;
+		nested!: { value: number };
+
+		constructor(data?: Partial<Mirror>) {
+			if (data) {
+				Object.defineProperties(this, Object.getOwnPropertyDescriptors(data));
+			}
+		}
+	}
+
+	class MirrorBuilder extends CeriosClassAutoBuilder(Mirror) {}
+
+	/** Keeps the data without freezing it: the accessors can be turned back. */
+	class Keeper {
+		static constructed = 0;
+		readonly props: Partial<Keeper>;
+		name!: string;
+
+		constructor(data: Partial<Keeper> = {}) {
+			Keeper.constructed++;
+			this.props = data;
+		}
+	}
+
+	class KeeperBuilder extends CeriosClassAutoBuilder(Keeper) {}
+
+	function money(): Money {
+		return new MoneyBuilder().amount(5).currency("EUR").tags(["a"]).build();
+	}
+
+	it("gives a frozen data object plain, read-only properties", () => {
+		const built = money();
+
+		expect(Object.isFrozen(built.props)).toBe(true);
+		expect(Object.getOwnPropertyDescriptor(built.props, "amount")).toEqual({
+			value: 5,
+			writable: false,
+			enumerable: true,
+			configurable: false,
+		});
+		expect(() => {
+			(built.props as Partial<Money>).amount = 99;
+		}).toThrow(TypeError);
+		expect(built.props.amount).toBe(5);
+	});
+
+	it("builds the same values as before for such a class", () => {
+		const built = money();
+
+		expect(built.props).toEqual({ amount: 5, currency: "EUR", tags: ["a"] });
+		expect(built.amount).toBe(5);
+		expect(built.currency).toBe("EUR");
+		expect(built.tags).toEqual(["a"]);
+	});
+
+	it("constructs such a class once per build, after the first build found it out", () => {
+		money();
+		Money.constructed = 0;
+
+		money();
+		money();
+
+		expect(Money.constructed).toBe(2);
+	});
+
+	it("gives an instance that copied the descriptors plain properties, frozen all the way down", () => {
+		const built = new MirrorBuilder().name("a").nested({ value: 1 }).buildDeepFrozen();
+
+		expect(Object.getOwnPropertyDescriptor(built, "name")).toEqual({
+			value: "a",
+			writable: false,
+			enumerable: true,
+			configurable: false,
+		});
+		expect(Object.isFrozen(built.nested)).toBe(true);
+		expect(() => {
+			(built as Mirror).name = "changed";
+		}).toThrow(TypeError);
+	});
+
+	it("still constructs once, with plain properties, when the data is kept but not frozen", () => {
+		Keeper.constructed = 0;
+
+		const built = new KeeperBuilder().name("a").build();
+
+		expect(Keeper.constructed).toBe(1);
+		expect(Object.getOwnPropertyDescriptor(built.props, "name")).toEqual({
+			value: "a",
+			writable: true,
+			enumerable: true,
+			configurable: true,
+		});
+		expect(built.name).toBe("a");
+	});
+});

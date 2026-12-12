@@ -101,3 +101,31 @@ describe("required-fields record - a required property that allows null", () => 
 		expect(contact.phone).toBeNull();
 	});
 });
+
+describe("RequiredFieldsRecord - a key listed with undefined", () => {
+	type Contact = { id: string; middleName: string | null };
+
+	class ContactBuilder extends CeriosAutoBuilder<Contact>() {
+		constructor(strict: boolean) {
+			super({}, { requiredFields: { id: true, middleName: strict ? true : undefined } });
+		}
+	}
+
+	it("is not a required field", () => {
+		const contact = new ContactBuilder(false).id("1").middleName(null).build();
+
+		expect(contact).toEqual({ id: "1", middleName: null });
+	});
+
+	it("is a required field when the value is true", () => {
+		expect(() => new ContactBuilder(true).id("1").middleName(null).build()).toThrow(
+			"Missing required fields: middleName",
+		);
+	});
+
+	it("is not a required field after setRequiredFields() either", () => {
+		const builder = new ContactBuilder(true).setRequiredFields({ id: true, middleName: undefined });
+
+		expect(builder.id("1").middleName(null).build().middleName).toBeNull();
+	});
+});

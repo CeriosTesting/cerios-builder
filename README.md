@@ -110,6 +110,8 @@ person instanceof Person; // true
 
 How the parameter is declared makes no difference: `constructor(data?: Partial<Person>)`, `constructor(data: Partial<Person> = {})` and a rest parameter behave the same.
 
+The builder learns what the constructor read by watching the data object while the constructor runs. A constructor that freezes or seals that object (`this.props = Object.freeze(data)`), or copies its property descriptors, cannot be watched without leaving traces. The builder notices on the first build, constructs the instance once more from untouched data, and from then on treats every value as read by the constructor for that class.
+
 ## ✍️ Custom Methods
 
 ### Return types
@@ -283,7 +285,7 @@ class UserBuilder extends CeriosAutoBuilder<User>() {
 
 ### Record form vs array form
 
-The **record form** (`{ id: true, ... }`) is exhaustive: add a required property to `User` and this line fails to compile, so runtime validation cannot silently fall behind. A listed field must hold a value: `null` and `undefined` both count as missing. For that reason a required property whose type allows `null` (`middleName: string | null`) is the one kind you may leave out of the record — list it only if `null` should be rejected. The **array form** is validated against your type but not checked for completeness — use it when you need nested dot-notation paths:
+The **record form** (`{ id: true, ... }`) is exhaustive: add a required property to `User` and this line fails to compile, so runtime validation cannot silently fall behind. A listed field must hold a value: `null` and `undefined` both count as missing. For that reason a required property whose type allows `null` (`middleName: string | null`) is the one kind you may leave out of the record — list it only if `null` should be rejected. Giving it the value `undefined` counts as leaving it out, which allows `middleName: strict ? true : undefined`. The **array form** is validated against your type but not checked for completeness — use it when you need nested dot-notation paths:
 
 ```typescript
 super(data, {
@@ -291,7 +293,7 @@ super(data, {
 });
 ```
 
-A path follows nested objects only. It stops at an array, at a built-in value such as `Date`, `Map` or `Set`, and at a type it already passed through — for a self-referencing `interface Category { parent?: Category }`, `"parent"` is a valid path and `"parent.name"` is not.
+A path follows nested objects only. It stops at an array, at a built-in value such as `Date`, `Map`, `Set` or a typed array, and at a type it already passed through — for a self-referencing `interface Category { parent?: Category }`, `"parent"` is a valid path and `"parent.name"` is not.
 
 > Deriving the list from the type alone is not possible — types are erased before runtime, so the keys must exist as a value somewhere.
 
@@ -324,7 +326,7 @@ const user = UserBuilder.create()
 
 - Validators run on `build()`, `buildWithoutCompileTimeValidation()`, and the frozen/sealed variants; `buildUnsafe()` and `buildPartial()` skip them.
 - Every validator runs; all failure messages are joined into a single error.
-- A validator returning `false` is identified by index and function name; returning `undefined` (a forgotten `return`) or an empty string is treated as a failure, not a pass.
+- A validator returning `false` is identified by index and function name (the index counts every validator added to the builder, in order); returning `undefined` (a forgotten `return`) or an empty string is treated as a failure, not a pass.
 - Prefer returning a message string over `false`: the message then says what is wrong instead of only which validator failed.
 - A validator that throws is not caught. The error it throws reaches the caller as it is, not as a `CeriosBuilderError`. The usual cause is reading a property of a value that was never set, so read optional values defensively (`obj.email?.includes("@")`) and return `false` or a message for a failed check.
 
@@ -424,7 +426,7 @@ Each validating build variant also has frozen and sealed versions:
 
 Use **deep frozen** for configuration objects and snapshots, **deep sealed** for fixed schemas with mutable values, and the shallow variants when nested objects should stay flexible. All of them validate first and return a fresh copy — the builder itself is never frozen.
 
-The deep variants reach every nested object, including the keys and values of a `Map` and the values of a `Set`. Two things JavaScript itself does not allow to be frozen or sealed: the entries of a `Map` or `Set` (`map.set()` and `set.add()` keep working on a frozen collection), and typed arrays such as `Buffer` or `Uint8Array`, which are left as they are.
+The deep variants reach every nested object, including the keys and values of a `Map` and the values of a `Set`. Two things JavaScript itself does not allow to be frozen or sealed: the entries of a `Map` or `Set` (`map.set()` and `set.add()` keep working on a frozen collection), and typed arrays such as `Buffer` or `Uint8Array`, which are left as they are. A value the builder shares instead of copying (see [Seeding, Cloning, and Removing](#-seeding-cloning-and-removing)) is left as it is too: you still hold the same object, and an `AbortController`, for one, stops working when frozen.
 
 ## 💬 Understanding Error Messages
 
@@ -673,7 +675,7 @@ class Money {
 InvoiceBuilder.create().total(new Money(500)).build().total.cents; // 500
 ```
 
-The method is used everywhere the builder copies a value: setters, seed data, `from()`, `clone()`, `buildPartial()` and every build variant. Return a new, independent instance — or `this` for an immutable class that is safe to share. TypeScript's `private` keyword needs none of this: such fields are ordinary properties at runtime and are copied as usual.
+The method is used everywhere the builder copies a value: setters, seed data, `from()`, `clone()`, `buildPartial()` and every build variant. Return a new, independent instance — or `this` for a class that is safe to share. An instance returned as `this` is the same object for the builder, for you and for everything built from it, so `buildDeepFrozen()` and `buildDeepSealed()` leave it alone. The method has to return an object; any other result is ignored, and the value is copied field by field. TypeScript's `private` keyword needs none of this: such fields are ordinary properties at runtime and are copied as usual.
 
 ### Removing in a custom method
 

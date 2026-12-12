@@ -183,19 +183,32 @@ export type IfEquals<X, Y, A, B> = (<V>() => V extends X ? 1 : 2) extends <V>() 
  * `Path` / `ClassPath` follow object-typed properties to offer nested paths. Following these
  * would offer their members instead (`"createdAt.getTime"`, `"lookup.size"`), which are never
  * fields of the object being built.
+ *
+ * The test is by assignability, so only types a data type cannot be mistaken for are listed.
+ * `Error` is left out on purpose: `{ name: string; message: string }` is assignable to it, and
+ * that describes plenty of ordinary data. `ArrayBufferView` is left out for the same reason
+ * (`buffer`, `byteLength`, `byteOffset`); the typed arrays are listed one by one instead.
  * @internal
  */
 export type PathLeaf =
 	| Date
 	| RegExp
-	| Error
 	| ReadonlyMap<unknown, unknown>
 	| ReadonlySet<unknown>
 	| WeakMap<object, unknown>
 	| WeakSet<object>
 	| Promise<unknown>
 	| ArrayBuffer
-	| ArrayBufferView
+	| DataView
+	| Int8Array
+	| Uint8Array
+	| Uint8ClampedArray
+	| Int16Array
+	| Uint16Array
+	| Int32Array
+	| Uint32Array
+	| Float32Array
+	| Float64Array
 	| ((...args: never[]) => unknown);
 
 /**

@@ -236,6 +236,21 @@ describe("addInstanceValidator", () => {
 		expect(base.discount(5).build().total).toBe(-4);
 	});
 
+	it("numbers a validator by its position among all validators that were added", () => {
+		const builder = OrderBuilder.create()
+			.lines([{ price: 1 }])
+			.discount(0)
+			.addValidator(() => true)
+			.addInstanceValidator(() => true)
+			.addValidator(() => true);
+
+		const third = expectBuilderError(() => builder.addInstanceValidator(() => false).build());
+		const fourth = expectBuilderError(() => builder.addValidator(() => false).build());
+
+		expect(third.validationErrors).toEqual(["Validator #3 returned false"]);
+		expect(fourth.validationErrors).toEqual(["Validator #3 returned false"]);
+	});
+
 	it("reports every failing instance validator", () => {
 		const error = expectBuilderError(() =>
 			OrderBuilder.create()

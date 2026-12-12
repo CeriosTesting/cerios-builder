@@ -233,13 +233,7 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 		return existing as V;
 	}
 
-	if (obj instanceof Date) {
-		return keepPrototype(new Date(obj.getTime()), obj) as unknown as V;
-	}
-	if (obj instanceof RegExp) {
-		return keepPrototype(new RegExp(obj.source, obj.flags), obj) as unknown as V;
-	}
-
+	// First, so a class's own copy method also wins when the class extends a built-in.
 	const whole = cloneWithoutWalking(obj);
 	if (whole !== null) {
 		seen.set(obj, whole.copy);
@@ -253,7 +247,9 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 		const cloned = keepPrototype(new Map<unknown, unknown>(), obj);
 		seen.set(obj, cloned);
 		for (const [key, value] of obj) {
-			cloned.set(deepClone(key, seen), deepClone(value, seen));
+			// The built-in method, not `cloned.set`: a subclass may override `set`, and its
+			// override would run on a copy whose constructor never ran.
+			mapSet.call(cloned, deepClone(key, seen), deepClone(value, seen));
 		}
 		return cloned as unknown as V;
 	}
@@ -261,13 +257,18 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 		const cloned = keepPrototype(new Set<unknown>(), obj);
 		seen.set(obj, cloned);
 		for (const value of obj) {
-			cloned.add(deepClone(value, seen));
+			setAdd.call(cloned, deepClone(value, seen));
 		}
 		return cloned as unknown as V;
 	}
 
 	return cloneObject(obj, seen) as V;
 }
+
+// oxlint-disable-next-line typescript/unbound-method -- only ever invoked through `.call(copy)`
+const mapSet = Map.prototype.set;
+// oxlint-disable-next-line typescript/unbound-method -- only ever invoked through `.call(copy)`
+const setAdd = Set.prototype.add;
 
 /**
  * Gives a freshly made copy the class of the value it copies.
@@ -423,26 +424,114 @@ function isInstanceOfGlobal(obj: object, name: string): boolean {
 }
 
 /**
+ * Values the copy hands back as they are instead of copying: the built-ins that cannot be
+ * copied, and an object whose `builderClone` method returns itself. The caller still owns
+ * such a value, so the deep freeze and deep seal must leave it alone - see
+ * {@link isLeftUnhardened}.
+ * @internal
+ */
+const SHARED_VALUES = new WeakSet<object>();
+
+/**
+ * Asks the value's class for a copy, through its {@link builderClone} method.
+ *
+ * - `in` before the read: reading the property straight away runs a Proxy's `get` trap, and a
+ *   strict proxy throws on a key it does not know, while a catch-all mock returns a function
+ *   for every key.
+ * - A result that is not an object is ignored, and the value is copied the usual way. A
+ *   copy of an object is an object; anything else is a mock answering for a method it does
+ *   not have, or a forgotten `return`.
+ *
+ * @returns The copy, or `null` when the value has no usable method
+ * @internal
+ */
+function cloneWithOwnMethod(obj: object): object | null {
+	if (!(builderClone in obj)) {
+		return null;
+	}
+	const ownMethod = (obj as { [builderClone]?: unknown })[builderClone];
+	if (typeof ownMethod !== "function") {
+		return null;
+	}
+	const copy = (ownMethod as (this: object) => unknown).call(obj);
+	if (typeof copy !== "object" || copy === null) {
+		return null;
+	}
+	if (copy === obj) {
+		SHARED_VALUES.add(obj);
+	}
+	return copy;
+}
+
+/**
+ * Prototypes of classes already found not to be one of the built-ins that cannot be copied,
+ * so the deep freeze and deep seal do not run that series of checks for every instance. Kept
+ * apart from {@link WALKABLE_PROTOTYPES}: a `Date` belongs here, and not there.
+ * @internal
+ */
+const HARDENABLE_PROTOTYPES = new WeakSet<object>();
+
+/**
+ * Whether the deep freeze and deep seal skip this value, contents included.
+ *
+ * - A typed array or `DataView`: the engine refuses to freeze or seal one.
+ * - A value the copy shares with the caller (see {@link SHARED_VALUES}). Freezing it would
+ *   freeze the caller's own object, and with it every other object built from the same value.
+ * - A built-in that cannot be copied, wherever it came from - a class may create its own
+ *   `AbortController`. These keep their state in own properties on some runtimes, so a frozen
+ *   one stops working (`controller.abort()` throws).
+ *
+ * @internal
+ */
+function isLeftUnhardened(obj: object): boolean {
+	if (ArrayBuffer.isView(obj) || SHARED_VALUES.has(obj)) {
+		return true;
+	}
+	const prototype = Object.getPrototypeOf(obj) as object | null;
+	if (prototype === null || isOrdinaryPrototype(prototype) || HARDENABLE_PROTOTYPES.has(prototype)) {
+		return false;
+	}
+	if (UNCOPYABLE_GLOBALS.some((name) => isInstanceOfGlobal(obj, name))) {
+		return true;
+	}
+	// The answer depends on the prototype chain only, so it holds for the whole class.
+	HARDENABLE_PROTOTYPES.add(prototype);
+	return false;
+}
+
+/**
+ * Whether the prototype belongs to a plain object, a plain array, or a class already found
+ * to be none of the built-ins {@link cloneBuiltIn} handles. Such a value is copied, frozen
+ * and sealed property by property, so the built-in checks (some twenty `instanceof` tests)
+ * stay off the objects that make up almost all builder data. An object from another realm
+ * has a different `Object.prototype` and simply takes the full path.
+ * @internal
+ */
+function isOrdinaryPrototype(prototype: object | null): boolean {
+	return (
+		prototype === Object.prototype ||
+		prototype === Array.prototype ||
+		prototype === null ||
+		WALKABLE_PROTOTYPES.has(prototype)
+	);
+}
+
+/**
  * Copies a value that must not be copied property by property: one whose class says how to
  * copy it (see {@link builderClone}), or a built-in that keeps its data in internal slots.
  *
  * The class's own method is asked first, so it also wins for a subclass of a built-in.
  *
  * @returns The copy wrapped in an object, or `null` when the value is to be walked as usual.
- * Wrapped because the method may return anything, including `null`.
  * @internal
  */
-function cloneWithoutWalking(obj: object): { copy: unknown } | null {
-	const ownMethod = (obj as { [builderClone]?: unknown })[builderClone];
-	if (typeof ownMethod === "function") {
-		return { copy: (ownMethod as (this: object) => unknown).call(obj) };
+function cloneWithoutWalking(obj: object): { copy: object } | null {
+	const own = cloneWithOwnMethod(obj);
+	if (own !== null) {
+		return { copy: own };
 	}
-	// A plain object or array is never one of the built-ins below. Deciding that from the
-	// prototype keeps the built-in checks (some twenty `instanceof` tests) off the objects
-	// that make up almost all builder data. An object from another realm has a different
-	// `Object.prototype` and simply takes the full path.
 	const prototype = Object.getPrototypeOf(obj) as object | null;
-	if (prototype === Object.prototype || prototype === Array.prototype || prototype === null) {
+	if (prototype === null || isOrdinaryPrototype(prototype)) {
 		return null;
 	}
 	const builtIn = cloneBuiltIn(obj, prototype);
@@ -467,6 +556,12 @@ function cloneWithoutWalking(obj: object): { copy: unknown } | null {
  * @internal
  */
 function cloneBuiltIn(obj: object, prototype: object): object | null {
+	if (obj instanceof Date) {
+		return keepPrototype(new Date(obj.getTime()), obj);
+	}
+	if (obj instanceof RegExp) {
+		return keepPrototype(new RegExp(obj.source, obj.flags), obj);
+	}
 	if (ArrayBuffer.isView(obj)) {
 		if (obj instanceof DataView) {
 			return new DataView(obj.buffer.slice(obj.byteOffset, obj.byteOffset + obj.byteLength));
@@ -476,12 +571,6 @@ function cloneBuiltIn(obj: object, prototype: object): object | null {
 	if (obj instanceof ArrayBuffer) {
 		return obj.slice(0);
 	}
-	// The remaining checks only look at the prototype chain, so their answer is the same for
-	// every instance of a class. Remembering a class that is none of these keeps a list of a
-	// thousand `Order` instances from running the whole series a thousand times.
-	if (WALKABLE_PROTOTYPES.has(prototype)) {
-		return null;
-	}
 	if (isInstanceOfGlobal(obj, "URL")) {
 		return keepPrototype(new URL((obj as URL).href), obj);
 	}
@@ -489,8 +578,13 @@ function cloneBuiltIn(obj: object, prototype: object): object | null {
 		return keepPrototype(new URLSearchParams((obj as URLSearchParams).toString()), obj);
 	}
 	if (UNCOPYABLE_GLOBALS.some((name) => isInstanceOfGlobal(obj, name))) {
+		SHARED_VALUES.add(obj);
 		return obj;
 	}
+	// Every check above looks at the prototype chain or at the value's internal slots, and
+	// for a class that is none of these built-ins the answer is the same for each instance.
+	// Remembering the class keeps a list of a thousand `Order` instances from running the
+	// whole series a thousand times.
 	WALKABLE_PROTOTYPES.add(prototype);
 	return null;
 }
@@ -603,7 +697,7 @@ function deepEqualsBuiltIn(a: object, b: object, seen: WeakMap<object, unknown>)
  * @internal
  */
 export function deepHarden<V>(obj: V, mode: "freeze" | "seal", seen: WeakSet<object> = new WeakSet()): V {
-	if (obj === null || typeof obj !== "object" || seen.has(obj) || ArrayBuffer.isView(obj)) {
+	if (obj === null || typeof obj !== "object" || seen.has(obj) || isLeftUnhardened(obj)) {
 		return obj;
 	}
 	seen.add(obj);
@@ -832,7 +926,14 @@ export function assertBuilderInit(init: object): void {
  * @internal
  */
 export function toRequiredPaths(fields: ReadonlyArray<unknown> | object): ReadonlyArray<string> {
-	return (Array.isArray(fields) ? fields : Object.keys(fields)) as ReadonlyArray<string>;
+	if (Array.isArray(fields)) {
+		return fields as ReadonlyArray<string>;
+	}
+	// A key present with the value `undefined` is a field that is not listed. The record type
+	// allows it for a required property that accepts `null`
+	// (`{ id: true, middleName: strict ? true : undefined }`).
+	const record = fields as Record<string, unknown>;
+	return Object.keys(record).filter((key) => record[key] !== undefined);
 }
 
 /**

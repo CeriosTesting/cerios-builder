@@ -526,7 +526,6 @@ export abstract class CeriosBuilder<T extends object> {
 	 * build from the builder you had before the removal instead.
 	 *
 	 * @template K - The required property key to remove
-	 * @template Self - The receiver (inferred); keeps markers from earlier removals in the chain
 	 * @param key - The property key to remove
 	 * @returns A new builder instance without the specified property
 	 *

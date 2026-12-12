@@ -12,4 +12,4 @@ PersonBuilder.create().id("1").middleName(null).build();
 // CeriosBuilderError: Missing required fields: middleName
 ```
 
-In `RequiredFieldsRecord<T>`, a required property whose type allows `null` is now optional. Leave it out to accept `null`, or list it to reject `null`. Every other required property must still be listed, so the record keeps failing to compile when a required property is added to the type. Records that list every required property keep compiling.
+In `RequiredFieldsRecord<T>`, a required property whose type allows `null` is now optional. Leave it out to accept `null`, or list it to reject `null`. Every other required property must still be listed, so the record keeps failing to compile when a required property is added to the type. Records that list every required property keep compiling. A key given the value `undefined` (`{ id: true, middleName: strict ? true : undefined }`) counts as left out.

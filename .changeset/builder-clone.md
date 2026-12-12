@@ -31,4 +31,4 @@ class Money {
 }
 ```
 
-The method is used wherever the builder copies a value: setters, seed data, `from()`, `clone()`, `buildPartial()` and every build variant, on all four builders. Return a new instance, or `this` for an immutable class that is safe to share. A class without the method is copied as before.
+The method is used wherever the builder copies a value: setters, seed data, `from()`, `clone()`, `buildPartial()` and every build variant, on all four builders. Return a new instance, or `this` for a class that is safe to share. An instance returned as `this` is shared between the builder, the caller and every built object, so `buildDeepFrozen()` and `buildDeepSealed()` leave it alone. The method has to return an object; any other result is ignored and the value is copied field by field. A class without the method is copied as before.

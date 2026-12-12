@@ -151,7 +151,7 @@ function probeDefaults(ctor: ClassConstructor<object>): Record<string, unknown> 
 function constructRecordingReads<T extends object>(
 	ctor: ClassConstructor<T>,
 	data: Partial<T>,
-): { instance: T; readKeys: ReadonlySet<PropertyKey> } {
+): { instance: T; readKeys: ReadonlySet<PropertyKey> } | null {
 	const readKeys = new Set<PropertyKey>();
 	const tracked: Array<{ key: string | symbol; getter: () => unknown; current: () => unknown }> = [];
 
@@ -179,20 +179,73 @@ function constructRecordingReads<T extends object>(
 		tracked.push({ key, getter, current: () => value });
 	}
 
+	let instance: T;
+	let restored = true;
 	try {
-		const instance = new ctor(data);
-		// Copied: a key the loop below cannot restore keeps its accessor, and the builder's own
-		// later reads of it must not count as the constructor's.
-		return { instance, readKeys: new Set(readKeys) };
+		instance = new ctor(data);
 	} finally {
 		for (const { key, getter, current } of tracked) {
 			const descriptor = Object.getOwnPropertyDescriptor(data, key);
-			// Left alone when the constructor deleted or redefined the property, or froze the data.
-			if (descriptor?.get === getter && descriptor.configurable) {
+			// Nothing to do when the constructor deleted or redefined the property.
+			if (descriptor?.get !== getter) {
+				continue;
+			}
+			if (descriptor.configurable) {
 				Object.defineProperty(data, key, { value: current(), writable: true, enumerable: true, configurable: true });
+			} else {
+				// The constructor froze or sealed the data: the accessor is there to stay.
+				restored = false;
 			}
 		}
 	}
+	// A constructor that copies the data's property descriptors onto the instance copies the
+	// accessors with them.
+	const copied = tracked.some(({ key, getter }) => Object.getOwnPropertyDescriptor(instance, key)?.get === getter);
+	if (!restored || copied) {
+		return null;
+	}
+	// Every accessor is gone at this point, so nothing can add to the set any more.
+	return { instance, readKeys };
+}
+
+/**
+ * Classes whose constructor keeps the read-tracking accessors: it freezes or seals the data
+ * it is given (`this.props = Object.freeze(data)`), or copies its property descriptors. An
+ * accessor that cannot be turned back into a plain property would stay on the built instance:
+ * a "frozen" object whose setter still accepts writes, and values the deep freeze skips
+ * because it does not run getters. Such a class is built from plain data instead.
+ * @internal
+ */
+const UNTRACKABLE_CONSTRUCTORS = new WeakSet<object>();
+
+/**
+ * Constructs the target class from a private copy of the builder's data, and reports which
+ * keys the constructor read.
+ *
+ * Reads are recorded with {@link constructRecordingReads}. When that leaves traces it cannot
+ * remove, the instance is dropped and the class is constructed again from untouched data -
+ * once; the class is remembered and constructed plainly from then on. Without a record,
+ * every key counts as read, which leaves the decision to the default-probe rules in
+ * `shouldAssign`, as for a key that cannot be observed.
+ *
+ * @param ctor - The target class
+ * @param copyData - Returns a fresh private copy of the builder's data on each call
+ * @internal
+ */
+function constructFromData<T extends object>(
+	ctor: ClassConstructor<T>,
+	copyData: () => Partial<T>,
+): { instance: T; data: Partial<T>; readKeys: ReadonlySet<PropertyKey> } {
+	if (!UNTRACKABLE_CONSTRUCTORS.has(ctor)) {
+		const data = copyData();
+		const recorded = constructRecordingReads(ctor, data);
+		if (recorded !== null) {
+			return { instance: recorded.instance, data, readKeys: recorded.readKeys };
+		}
+		UNTRACKABLE_CONSTRUCTORS.add(ctor);
+	}
+	const data = copyData();
+	return { instance: new ctor(data), data, readKeys: new Set<PropertyKey>(ownEnumerableKeys(data)) };
 }
 
 /**
@@ -776,8 +829,7 @@ export class CeriosClassBuilder<T extends object> {
 		// alias the builder's own nested state, so mutating the result mutated the builder -
 		// and `buildDeepFrozen()` froze the builder in place, silently dropping every later
 		// write. The object builder does the same through `snapshot()`.
-		const data = deepClone(this._actual);
-		const { instance, readKeys } = constructRecordingReads(ctor, data);
+		const { instance, data, readKeys } = constructFromData(ctor, () => deepClone(this._actual));
 
 		// The write-path guards keep getter-only accessor keys out of the state; filtering
 		// here as well keeps [[Set]] from ever reaching a get-only accessor (which throws a
@@ -796,11 +848,10 @@ export class CeriosClassBuilder<T extends object> {
 
 		// Only the build variants that validate pass their name. The instance validators see
 		// the finished instance, before a frozen or sealed variant hardens it.
-		if (validatedBy !== undefined) {
-			const onInstance = this._validators.filter((validator) => INSTANCE_VALIDATORS.has(validator));
-			if (onInstance.length > 0) {
-				throwIfInvalid(validatedBy, [], () => runValidatorsAgainst(onInstance, instance));
-			}
+		if (validatedBy !== undefined && this._validators.some((validator) => INSTANCE_VALIDATORS.has(validator))) {
+			throwIfInvalid(validatedBy, [], () =>
+				runValidatorsAgainst(this._validators, instance, (validator) => !INSTANCE_VALIDATORS.has(validator)),
+			);
 		}
 
 		return instance;
@@ -1059,13 +1110,14 @@ export class CeriosClassBuilder<T extends object> {
 	 */
 	private runValidators(): ValidatorFailures {
 		// The instance validators wait for the instance; see `instantiate`.
-		const onValues = this._validators.filter((validator) => !INSTANCE_VALIDATORS.has(validator));
-		if (onValues.length === 0) {
-			return runValidatorsAgainst(onValues, this._actual);
+		const onInstance = (validator: (obj: Partial<T>) => boolean | string): boolean =>
+			INSTANCE_VALIDATORS.has(validator);
+		if (this._validators.every(onInstance)) {
+			return runValidatorsAgainst(this._validators, this._actual, onInstance);
 		}
 		// A copy, not the live state: a validator that changes what it is given (sorting an
 		// array in place is enough) must not change the builder.
-		return runValidatorsAgainst(onValues, deepClone(this._actual));
+		return runValidatorsAgainst(this._validators, deepClone(this._actual), onInstance);
 	}
 
 	/**
@@ -1106,7 +1158,6 @@ export class CeriosClassBuilder<T extends object> {
 	 * build from the builder you had before the removal instead.
 	 *
 	 * @template K - The required property key to remove
-	 * @template Self - The receiver (inferred); keeps markers from earlier removals in the chain
 	 * @param key - The property key to remove
 	 * @returns A new builder instance without the specified property
 	 *

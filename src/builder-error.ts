@@ -112,11 +112,17 @@ export function throwIfInvalid(
 export function runValidatorsAgainst<T>(
 	validators: ReadonlyArray<(obj: Partial<T>) => boolean | string>,
 	actual: Partial<T>,
+	skip?: (validator: (obj: Partial<T>) => boolean | string) => boolean,
 ): ValidatorFailures {
 	const errors: string[] = [];
 	let anyReturnedFalse = false;
 
 	for (const [index, validator] of validators.entries()) {
+		// Skipped rather than filtered out beforehand, so the number in a failure message
+		// stays the validator's position among all the validators that were added.
+		if (skip?.(validator)) {
+			continue;
+		}
 		const result = validator(actual);
 
 		if (result === true) {
