@@ -158,19 +158,45 @@ describe("CeriosClassAutoBuilder - how the target constructor declares its param
 });
 
 describe("CeriosClassAutoBuilder - values the target constructor never reads", () => {
-	it("assigns a value over an initializer that differs on every construction", () => {
-		// `createdAt` is left to its initializer, so this is not a complete builder for the compiler.
-		const built = new TicketBuilder().id("T-1").title("Broken").buildUnsafe();
+	/** No constructor: the initializers give a different value on every construction. */
+	class Stamp {
+		id: string = Math.random().toString(36);
+		createdAt: Date = new Date();
+	}
+	class StampBuilder extends CeriosClassAutoBuilder(Stamp) {}
 
-		expect(built.id).toBe("T-1");
-		expect(built.title).toBe("Broken");
-		expect(built.createdAt).toBeInstanceOf(Date);
+	/** Declares its parameter, and reads `id` from it. */
+	class TicketReadingId {
+		id: string;
+		title: string;
+
+		constructor(data?: Partial<TicketReadingId>) {
+			this.id = data?.id ?? Math.random().toString(36);
+			this.title = data?.title ?? "";
+		}
+	}
+	class TicketReadingIdBuilder extends CeriosClassAutoBuilder(TicketReadingId) {}
+
+	it("assigns a value over an initializer that differs on every construction, for a class without a constructor", () => {
+		const built = new StampBuilder().id("S-1").createdAt(new Date(0)).build();
+
+		expect(built.id).toBe("S-1");
+		expect(built.createdAt.getTime()).toBe(0);
 	});
 
-	it("assigns a Date over a `new Date()` initializer", () => {
-		const built = new TicketBuilder().createdAt(new Date(0)).title("Broken").id("T-1").build();
+	it("keeps such an initializer's value, as before, when the constructor declares its parameter and never reads the property", () => {
+		// Every value counts as read for such a constructor, and the initializer's value differs
+		// from what the class gives without data, so it looks derived. See the README.
+		const built = new TicketBuilder().id("T-1").createdAt(new Date(0)).title("Broken").build();
 
-		expect(built.createdAt.getTime()).toBe(0);
+		expect(built.id).not.toBe("T-1");
+		expect(built.title).toBe("Broken");
+	});
+
+	it("assigns the value when such a constructor reads the property", () => {
+		const built = new TicketReadingIdBuilder().id("T-1").title("Broken").build();
+
+		expect(built.id).toBe("T-1");
 	});
 
 	it("does the same when the parameter has a default", () => {
@@ -355,7 +381,8 @@ describe("target constructor that keeps the data object", () => {
 		return new MoneyBuilder().amount(5).currency("EUR").tags(["a"]).build();
 	}
 
-	it("constructs the class exactly once per build, from the first build on", () => {
+	it("constructs the class once per build, plus once per class to learn its defaults", () => {
+		money();
 		Money.constructed = 0;
 
 		money();
@@ -645,5 +672,126 @@ describe("target constructor that keeps the data object elsewhere, or copies it"
 
 		expect(() => new StrictBuilder().callback(() => undefined).build()).toThrow(/could not be cloned/);
 		expect(new StrictBuilder().build()).toBeInstanceOf(Strict);
+	});
+});
+
+describe("target constructor that declares its data parameter", () => {
+	it("gets the plain copy, wherever it keeps it", () => {
+		class Kept {
+			static readonly registry = new WeakSet<object>();
+			readonly #props: Partial<Kept>;
+			readonly history: Array<Partial<Kept>>;
+			name?: string;
+
+			constructor(props?: Partial<Kept>) {
+				this.#props = props ?? {};
+				this.history = [this.#props];
+				Kept.registry.add(this.#props);
+				this.name = this.#props.name;
+				Object.freeze(this);
+			}
+
+			snapshot(): Partial<Kept> {
+				return structuredClone(this.#props);
+			}
+
+			isRegistered(): boolean {
+				return Kept.registry.has(this.history[0]);
+			}
+		}
+		class KeptBuilder extends CeriosClassAutoBuilder(Kept) {}
+
+		const built = new KeptBuilder().name("n").build();
+
+		expect(built.snapshot()).toEqual({ name: "n" });
+		expect(structuredClone(built.history)).toEqual([{ name: "n" }]);
+		expect(built.isRegistered()).toBe(true);
+	});
+});
+
+describe("target constructor with a default parameter, in unusual shapes", () => {
+	it("builds a class whose constructor returns an immutable proxy of itself", () => {
+		class Immutable {
+			props: Partial<Immutable>;
+			name?: string;
+
+			constructor(props: Partial<Immutable> = {}) {
+				this.props = props;
+				this.name = props.name;
+				return new Proxy(this, {
+					set(): boolean {
+						throw new Error("immutable");
+					},
+					defineProperty(): boolean {
+						throw new Error("immutable");
+					},
+				});
+			}
+		}
+		class ImmutableBuilder extends CeriosClassAutoBuilder(Immutable) {}
+
+		expect(new ImmutableBuilder().name("n").buildUnsafe().name).toBe("n");
+	});
+
+	it("notes the reads a getter of seeded class state makes", () => {
+		class Contact {
+			email?: string;
+
+			get normalizedEmail(): string | undefined {
+				return this.email?.toLowerCase();
+			}
+		}
+		class Account {
+			email?: string;
+
+			constructor(data: Partial<Account> = {}) {
+				this.email = (data as Partial<Contact>).normalizedEmail;
+			}
+		}
+		class AccountBuilder extends CeriosClassAutoBuilder(Account) {}
+		const contact = new Contact();
+		contact.email = "A@B";
+
+		const built = new AccountBuilder(contact).buildUnsafe();
+
+		expect(built.email).toBe("a@b");
+	});
+
+	it("does not retry a constructor whose own error merely mentions cloning", () => {
+		class Fussy {
+			static constructed = 0;
+			name?: string;
+
+			constructor(data: Partial<Fussy> = {}) {
+				Fussy.constructed++;
+				if (data.name === "bad") {
+					throw new Error("thing could not be cloned");
+				}
+			}
+		}
+		class FussyBuilder extends CeriosClassAutoBuilder(Fussy) {}
+		Fussy.constructed = 0;
+
+		expect(() => new FussyBuilder().name("bad").build()).toThrow("thing could not be cloned");
+		expect(Fussy.constructed).toBe(1);
+	});
+
+	it("keeps a builder value over a changing initializer for a class that clones its data only sometimes", () => {
+		let sequence = 0;
+		class Audited {
+			id: string = `gen-${++sequence}`;
+			audit?: boolean;
+
+			constructor(data: Partial<Audited> = {}) {
+				if (data.audit) {
+					structuredClone(data);
+				}
+			}
+		}
+		class AuditedBuilder extends CeriosClassAutoBuilder(Audited) {}
+
+		const ids = [false, true, false].map((audit) => new AuditedBuilder().id("MINE").audit(audit).build().id);
+
+		expect(ids).toEqual(["MINE", "MINE", "MINE"]);
 	});
 });

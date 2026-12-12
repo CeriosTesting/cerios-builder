@@ -206,13 +206,17 @@ export type PathLeaf =
 /**
  * Every typed array, described by what they have in common rather than by name. The newer
  * ones (`BigInt64Array`, `Float16Array`) do not exist in every `lib` a consumer compiles
- * with, so they cannot be named here; and `ArrayBufferView` alone is too little, because
- * ordinary data with `buffer`, `byteLength` and `byteOffset` fields would match it.
+ * with, so they cannot be named here. `ArrayBufferView` alone is too little, because
+ * ordinary data with `buffer`, `byteLength` and `byteOffset` fields would match it, and so
+ * would data that adds `BYTES_PER_ELEMENT` and `length`; the typed-array methods
+ * `subarray` and `copyWithin` are what data does not have.
  * @internal
  */
 export type TypedArrayLike = ArrayBufferView & {
 	readonly BYTES_PER_ELEMENT: number;
 	readonly length: number;
+	subarray(begin?: number, end?: number): unknown;
+	copyWithin(target: number, start: number, end?: number): unknown;
 };
 
 /**

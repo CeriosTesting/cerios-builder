@@ -286,7 +286,19 @@ describe("Path for types that only look like a built-in", () => {
 		readonly BYTES_PER_ELEMENT: number;
 		readonly length: number;
 		at(index: number): bigint | undefined;
+		subarray(begin?: number, end?: number): FutureTypedArray;
+		copyWithin(target: number, start: number, end?: number): FutureTypedArray;
 	};
+
+	/** Data that has every property a typed array has, but none of its methods. */
+	interface Tensor {
+		buffer: { id: string };
+		byteLength: number;
+		byteOffset: number;
+		BYTES_PER_ELEMENT: number;
+		length: number;
+		shape: { rows: number };
+	}
 
 	interface Page {
 		alert: Alert;
@@ -294,6 +306,7 @@ describe("Path for types that only look like a built-in", () => {
 		failure: Error;
 		bytes: Uint8Array;
 		ids: FutureTypedArray;
+		tensor: Tensor;
 		tags: ReadonlyArray<string>;
 		pair: readonly [string, number];
 		lines: ReadonlyArray<{ sku: string }>;
@@ -304,6 +317,7 @@ describe("Path for types that only look like a built-in", () => {
 		expectTypeOf<"alert.name">().toExtend<Path<Page>>();
 		expectTypeOf<"chunk.buffer.id">().toExtend<Path<Page>>();
 		expectTypeOf<"failure.message">().toExtend<Path<Page>>();
+		expectTypeOf<"tensor.shape.rows">().toExtend<Path<Page>>();
 	});
 
 	it("still stops at a real typed array, including the ones that cannot be named in every lib", () => {
@@ -474,5 +488,27 @@ describe("a class that extends a typed array or ArrayBuffer", () => {
 		expect((built.bytes as Tagged).tag).toBe("default");
 		expect(built.buffer).toBeInstanceOf(TaggedBuffer);
 		expect((built.buffer as TaggedBuffer).tag).toBe("default");
+	});
+});
+
+describe("a class that extends DataView", () => {
+	it("keeps its class and its fields", () => {
+		// Through a cast: this project's `lib` types DataView as a generic interface, which a
+		// class cannot extend by name.
+		const PlainView = DataView as unknown as new (buffer: ArrayBuffer) => DataView;
+		class TaggedView extends PlainView {
+			tag = "default";
+		}
+		class Holder extends CeriosAutoBuilder<{ view: DataView }>() {}
+		const view = new TaggedView(new ArrayBuffer(2));
+		view.setUint8(0, 7);
+		view.tag = "changed";
+
+		const built = new Holder().view(view).build().view as TaggedView;
+
+		expect(built).toBeInstanceOf(TaggedView);
+		expect(built.getUint8(0)).toBe(7);
+		expect(built.tag).toBe("changed");
+		expect(built.buffer).not.toBe(view.buffer);
 	});
 });

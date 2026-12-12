@@ -653,7 +653,9 @@ function cloneWithoutWalking(
 	// array's prototype (a stub) is not a typed array, and must not decide how real ones are
 	// copied.
 	if (ArrayBuffer.isView(obj)) {
-		return { copy: cloneView(obj) };
+		const view = cloneView(obj);
+		// A typed array is copied through its own class (`slice`); a DataView is not.
+		return { copy: obj instanceof DataView ? asSubclassOf(view, obj, seen) : view };
 	}
 	const prototype = Object.getPrototypeOf(obj) as object | null;
 	if (prototype === null || isOrdinaryPrototype(prototype)) {
