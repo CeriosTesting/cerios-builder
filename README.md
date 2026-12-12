@@ -595,6 +595,49 @@ Values are deep-copied: plain objects, arrays, class instances, `Date`, `RegExp`
 
 After `removeRequiredProperty`, the compile-time-checked variants (`build()`, `buildFrozen()`, …) no longer compile on that builder — their error lists the removed property. Use `buildUnsafe()` or `buildPartial()` to get the incomplete object. Setting the property again on that same builder does not lift this (the compile-time tracking cannot forget a removal); since builders are immutable, build from the builder you had before the removal instead.
 
+### Classes the builder cannot copy: `builderClone`
+
+A class instance is copied by creating an object with the same prototype and copying its fields. That does not work for a class that keeps its state where a field copy cannot reach — in `#private` fields, in a closure, in a `WeakMap`. The copy has no such state, and its methods throw:
+
+```typescript
+class Money {
+	#cents: number;
+	constructor(cents: number) {
+		this.#cents = cents;
+	}
+	get cents(): number {
+		return this.#cents;
+	}
+}
+
+InvoiceBuilder.create().total(new Money(500)).build().total.cents;
+// TypeError: Cannot read private member #cents from an object whose class did not declare it
+```
+
+The builder cannot detect such a class, so the class tells the builder how to copy it. Give it a method under the exported `builderClone` symbol; the builder calls that instead of copying field by field:
+
+```typescript
+import { builderClone } from "@cerios/cerios-builder";
+
+class Money {
+	#cents: number;
+	constructor(cents: number) {
+		this.#cents = cents;
+	}
+	get cents(): number {
+		return this.#cents;
+	}
+
+	[builderClone](): Money {
+		return new Money(this.#cents);
+	}
+}
+
+InvoiceBuilder.create().total(new Money(500)).build().total.cents; // 500
+```
+
+The method is used everywhere the builder copies a value: setters, seed data, `from()`, `clone()`, `buildPartial()` and every build variant. Return a new, independent instance — or `this` for an immutable class that is safe to share. TypeScript's `private` keyword needs none of this: such fields are ordinary properties at runtime and are copied as usual.
+
 ### Removing in a custom method
 
 To wrap a removal in a custom method with an explicit return type, use `BuilderWithout<>` (`ClassBuilderWithout<>` for class builders), the counterpart of [`BuilderWith<>`](#return-types). It takes the same arguments: `this`, the **keys the method removes**, and the builder class for autocomplete:
@@ -697,6 +740,11 @@ To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAut
 ### Statics
 
 - `Builder.from(instance)` — seeds a new builder from an existing object/instance (deep-cloned), immediately buildable.
+
+### Values
+
+- `builderClone` — the symbol under which a class provides its own copy method; see [Classes the builder cannot copy](#classes-the-builder-cannot-copy-builderclone).
+- `CeriosBuilderError` — the error every validating build variant throws; see [Handling errors](#handling-errors-ceriosbuildererror).
 
 ### Helper types
 

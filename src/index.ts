@@ -15,6 +15,7 @@ export type {
 	Path,
 	RequiredFieldsTemplate,
 } from "./cerios-builder.js";
+export { builderClone } from "./auto-builder-core.js";
 export type { BuilderExtension, BuilderInit, RequiredPropertiesNotSet } from "./auto-builder-core.js";
 export { CeriosBuilderError } from "./builder-error.js";
 export { CeriosAutoBuilder } from "./cerios-auto-builder.js";

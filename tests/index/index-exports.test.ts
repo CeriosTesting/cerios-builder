@@ -49,6 +49,12 @@ describe("public export surface", () => {
 		expect(api.CeriosClassAutoBuilder).toBeTypeOf("function");
 	});
 
+	it("exports the symbol a class uses to provide its own copy method", () => {
+		expect(api.builderClone).toBeTypeOf("symbol");
+		// Registered, so the CommonJS and the ES module build of the package agree on it.
+		expect(api.builderClone).toBe(Symbol.for("@cerios/cerios-builder.builderClone"));
+	});
+
 	it("exports the brands used in every gated build signature", () => {
 		// These appear in `from`'s return type and decide what the gated build variants
 		// accept, so consumers need them to write helper functions that return an

@@ -171,6 +171,42 @@ function setterNameToKey(name: string): string {
 }
 
 /**
+ * The name of the method a class implements to tell a builder how to copy its instances.
+ *
+ * A builder deep-copies every value it holds, so builders, the values they were given and the
+ * objects they build never share state. A class instance is copied by creating an object with
+ * the same prototype and copying its fields. That cannot work for a class that keeps state in
+ * `#private` fields (or in a closure, or a `WeakMap`): the copy has no such state and its
+ * methods throw. The builder cannot detect this, so the class says how to copy it instead.
+ *
+ * When a value has a method under this symbol, the builder calls it and uses the result
+ * wherever it would otherwise copy the value: setter values, seed data, `from()`, `clone()`,
+ * `buildPartial()` and every build variant.
+ *
+ * Return a new, independent instance. An immutable class can return `this` to be shared
+ * instead of copied.
+ *
+ * @example
+ * ```typescript
+ * import { builderClone } from "@cerios/cerios-builder";
+ *
+ * class Money {
+ *   #cents: number;
+ *   constructor(cents: number) { this.#cents = cents; }
+ *   get cents(): number { return this.#cents; }
+ *
+ *   [builderClone](): Money {
+ *     return new Money(this.#cents);
+ *   }
+ * }
+ * ```
+ */
+// `Symbol.for`, not `Symbol()`: the package ships a CommonJS and an ES module build, and a
+// project can end up loading both. A registered symbol is the same value in each copy, so a
+// class written against one is still recognised by a builder from the other.
+export const builderClone: unique symbol = Symbol.for("@cerios/cerios-builder.builderClone");
+
+/**
  * Deep clone helper for seeding builders from existing objects/instances, and for `clone()`.
  *
  * The single implementation for both base builders and both auto builders. It is
@@ -202,10 +238,10 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 		return new RegExp(obj.source, obj.flags) as unknown as V;
 	}
 
-	const builtIn = cloneBuiltIn(obj);
-	if (builtIn !== null) {
-		seen.set(obj, builtIn);
-		return builtIn as unknown as V;
+	const whole = cloneWithoutWalking(obj);
+	if (whole !== null) {
+		seen.set(obj, whole.copy);
+		return whole.copy as V;
 	}
 
 	if (Array.isArray(obj)) {
@@ -325,6 +361,25 @@ const UNCOPYABLE_GLOBALS: ReadonlyArray<string> = [
 function isInstanceOfGlobal(obj: object, name: string): boolean {
 	const ctor = (globalThis as Record<string, unknown>)[name];
 	return typeof ctor === "function" && obj instanceof ctor;
+}
+
+/**
+ * Copies a value that must not be copied property by property: one whose class says how to
+ * copy it (see {@link builderClone}), or a built-in that keeps its data in internal slots.
+ *
+ * The class's own method is asked first, so it also wins for a subclass of a built-in.
+ *
+ * @returns The copy wrapped in an object, or `null` when the value is to be walked as usual.
+ * Wrapped because the method may return anything, including `null`.
+ * @internal
+ */
+function cloneWithoutWalking(obj: object): { copy: unknown } | null {
+	const ownMethod = (obj as { [builderClone]?: unknown })[builderClone];
+	if (typeof ownMethod === "function") {
+		return { copy: (ownMethod as (this: object) => unknown).call(obj) };
+	}
+	const builtIn = cloneBuiltIn(obj);
+	return builtIn === null ? null : { copy: builtIn };
 }
 
 /**
