@@ -100,6 +100,16 @@ person.greet(); // "Hi, Alice"
 person instanceof Person; // true
 ```
 
+### How the class constructor is used
+
+`build()` calls `new Person(data)` with the values set on the builder, then fills in what the constructor left out:
+
+- A value the constructor stored as it was is left alone.
+- A value the constructor **derived** from the data (trimmed, converted, wrapped) is kept — the builder does not overwrite it with the raw value.
+- A value the constructor never read is assigned afterwards. This is what makes a class without a constructor work, and what lets a value set through the builder win over a field initializer (`tags: string[] = []`).
+
+How the parameter is declared makes no difference: `constructor(data?: Partial<Person>)`, `constructor(data: Partial<Person> = {})` and a rest parameter behave the same.
+
 ## ✍️ Custom Methods
 
 ### Return types

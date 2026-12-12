@@ -89,8 +89,8 @@ const PROBE_DEFAULTS_CACHE = new WeakMap<object, Record<string, unknown> | null>
  * constructor genuinely derived from the builder's data - both are non-`undefined` on the
  * built instance, and nothing else distinguishes them.
  *
- * Constructed at most once per class and only on the ambiguous path, so classes that take
- * no data parameter or assign straight through never pay for it. A constructor that demands
+ * Constructed at most once per class and only on the ambiguous path, so classes that never
+ * read the data or assign it straight through never pay for it. A constructor that demands
  * arguments throws here; that is recorded as `null`, and the caller then falls back to
  * assigning, which keeps the builder's "what you set is what you get" guarantee rather than
  * silently dropping a value.
@@ -117,6 +117,74 @@ function probeDefaults(ctor: ClassConstructor<object>): Record<string, unknown> 
 }
 
 /**
+ * Constructs the target class with `data` and reports which keys of `data` the constructor
+ * read while doing so.
+ *
+ * This is what tells a constructor that consumed a value apart from one that never looked at
+ * it. The earlier signal was `constructor.length === 0`, read as "takes no data" - but a
+ * parameter with a default (`data: Partial<T> = {}`) and a rest parameter also have length 0,
+ * so the values such a constructor derived were overwritten with the raw ones.
+ *
+ * Each own property of `data` is temporarily replaced by an accessor that notes the read and
+ * hands back the value. Accessors rather than a `Proxy`, because a constructor may pass the
+ * data to `structuredClone`, which rejects a proxy. The setter lets a constructor normalise
+ * its input in place (`data.name = data.name.trim()`). The plain properties are put back
+ * before this returns, so a constructor that keeps the data object keeps an ordinary one.
+ *
+ * `data` must be private to the caller - it is modified in place.
+ *
+ * A module-level function rather than a method, for the same reason as `shouldAssign`.
+ *
+ * @internal
+ */
+function constructRecordingReads<T extends object>(
+	ctor: ClassConstructor<T>,
+	data: Partial<T>,
+): { instance: T; readKeys: ReadonlySet<PropertyKey> } {
+	const readKeys = new Set<PropertyKey>();
+	const tracked: Array<{ key: string; getter: () => unknown; current: () => unknown }> = [];
+
+	for (const key of Object.keys(data)) {
+		const descriptor = Object.getOwnPropertyDescriptor(data, key);
+		if (!descriptor || !("value" in descriptor) || !descriptor.configurable) {
+			// Cannot be observed, so assume the constructor read it: that leaves the decision
+			// to the default-probe rules in `shouldAssign`.
+			readKeys.add(key);
+			continue;
+		}
+		let value: unknown = descriptor.value;
+		const getter = (): unknown => {
+			readKeys.add(key);
+			return value;
+		};
+		Object.defineProperty(data, key, {
+			enumerable: true,
+			configurable: true,
+			get: getter,
+			set: (next: unknown) => {
+				value = next;
+			},
+		});
+		tracked.push({ key, getter, current: () => value });
+	}
+
+	try {
+		const instance = new ctor(data);
+		// Copied: a key the loop below cannot restore keeps its accessor, and the builder's own
+		// later reads of it must not count as the constructor's.
+		return { instance, readKeys: new Set(readKeys) };
+	} finally {
+		for (const { key, getter, current } of tracked) {
+			const descriptor = Object.getOwnPropertyDescriptor(data, key);
+			// Left alone when the constructor deleted or redefined the property, or froze the data.
+			if (descriptor?.get === getter && descriptor.configurable) {
+				Object.defineProperty(data, key, { value: current(), writable: true, enumerable: true, configurable: true });
+			}
+		}
+	}
+}
+
+/**
  * Decides whether a single built value still has to be assigned onto the instance.
  *
  * This used to be one all-or-nothing flag for the whole object: if any key came back
@@ -127,6 +195,8 @@ function probeDefaults(ctor: ClassConstructor<object>): Record<string, unknown> 
  * consumed it, and the built value was silently dropped.
  *
  * The question is per key, and it is "did the constructor derive this value from the data?"
+ * A constructor that never read the key cannot have; for one that did, the value is compared
+ * with what the class produces without any data.
  *
  * A module-level function rather than a method: every runtime member of the builder has to
  * be reserved, and reserving a name costs users a property they can no longer declare.
@@ -138,14 +208,15 @@ function shouldAssign<T extends object>(
 	instance: T,
 	data: Partial<T>,
 	key: keyof T,
+	readByConstructor: boolean,
 ): boolean {
 	// The constructor stored the value verbatim; assigning would be a no-op.
 	if (instance[key] === data[key]) {
 		return false;
 	}
-	// No data parameter declared, so the constructor cannot have derived anything from the
-	// data - whatever is on the instance is a field initializer default.
-	if (ctor.length === 0) {
+	// The constructor never read this key, so it cannot have derived anything from it -
+	// whatever is on the instance is a field initializer default, or nothing.
+	if (!readByConstructor) {
 		return true;
 	}
 	const defaults = probeDefaults(ctor);
@@ -695,7 +766,7 @@ export class CeriosClassBuilder<T extends object> {
 		// and `buildDeepFrozen()` froze the builder in place, silently dropping every later
 		// write. The object builder does the same through `snapshot()`.
 		const data = deepClone(this._actual);
-		const instance: T = new ctor(data);
+		const { instance, readKeys } = constructRecordingReads(ctor, data);
 
 		// The write-path guards keep getter-only accessor keys out of the state; filtering
 		// here as well keeps [[Set]] from ever reaching a get-only accessor (which throws a
@@ -703,7 +774,7 @@ export class CeriosClassBuilder<T extends object> {
 		const getterOnly = getterOnlyKeys(ctor);
 		const dataKeys = Object.keys(data).filter((key) => !getterOnly.has(key)) as (keyof T)[];
 		for (const key of dataKeys) {
-			if (shouldAssign(ctor, instance, data, key)) {
+			if (shouldAssign(ctor, instance, data, key, readKeys.has(key))) {
 				(instance as Partial<T>)[key] = data[key];
 			}
 		}
