@@ -9,6 +9,7 @@ import {
 	assertBuilderInit,
 	autoSetterHandler,
 	createBuilderCopy,
+	deepClone,
 	toRequiredPaths,
 } from "./auto-builder-core";
 import { BuilderWithProperty, CeriosBuilder, InternalBuilderBrand, Path } from "./cerios-builder";
@@ -173,6 +174,10 @@ class AutoBuilderRuntime<T extends object> extends CeriosBuilder<T> {
 		// the library takes that path any more, because `instantiateBuilder` is overridden
 		// below. It stays only so untyped callers keep working, and goes away together with
 		// CeriosBuilder in the next major.
+		// The seed is copied: the caller keeps the object it passed in, and changing it later
+		// must not change what this builder builds. `from()` has always copied; this makes
+		// `new Builder(seed)` do the same.
+		const seed = deepClone(data);
 		if (initOrRequiredFields !== undefined && !Array.isArray(initOrRequiredFields)) {
 			const init = initOrRequiredFields as BuilderInit<T, Path<T>>;
 			assertBuilderInit(init);
@@ -180,9 +185,9 @@ class AutoBuilderRuntime<T extends object> extends CeriosBuilder<T> {
 				init.requiredFields === undefined
 					? undefined
 					: (toRequiredPaths(init.requiredFields) as ReadonlyArray<Path<T>>);
-			super(data, required, init.validators);
+			super(seed, required, init.validators);
 		} else {
-			super(data, initOrRequiredFields as ReadonlyArray<Path<T>> | undefined, validators);
+			super(seed, initOrRequiredFields as ReadonlyArray<Path<T>> | undefined, validators);
 		}
 		// The assertion drives Proxy's generic inference to `this`; without it tsc infers
 		// `object` from the handler and rejects the constructor return type (TS2409).

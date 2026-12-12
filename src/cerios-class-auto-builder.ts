@@ -238,7 +238,9 @@ export function CeriosClassAutoBuilder<T extends object>(
 				const init = (initOrData ?? {}) as BuilderInit<T, ClassPath<T>, DataPropertiesOnly<T>>;
 				assertBuilderInit(init);
 				const required = init.requiredFields === undefined ? undefined : new Set(toRequiredPaths(init.requiredFields));
-				super(classConstructor, dataOrConstructor ?? {}, init.validators, required);
+				// The seed is copied: the caller keeps the object it passed in, and changing it
+				// later must not change what this builder builds.
+				super(classConstructor, deepClone(dataOrConstructor ?? {}), init.validators, required);
 			}
 			// The assertion drives Proxy's generic inference to `this`; without it tsc infers
 			// `object` from the handler and rejects the constructor return type (TS2409).

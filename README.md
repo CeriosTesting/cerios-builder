@@ -585,7 +585,7 @@ builder.clearOptionalProperties(); // all optional keys, required ones survive
 const withoutName = UserBuilder.from(existingUser).removeRequiredProperty("name").buildUnsafe();
 ```
 
-Everything is copy-on-write: each call returns a new builder, and builders never share mutable state with each other or with the objects they build.
+Everything is copy-on-write: each call returns a new builder, and builders never share mutable state with each other, with the objects they build, or with the values they are given. A builder takes its own copy of a value passed to a setter and of the seed passed to its constructor, so changing the original afterwards has no effect on the builder. A validator receives a copy as well.
 
 Values are deep-copied: plain objects, arrays, class instances, `Date`, `RegExp`, `Map`, `Set`, `Error`, `URL`, `URLSearchParams` and binary data (`Buffer`, typed arrays, `DataView`, `ArrayBuffer`). A value that cannot be copied — a `Promise`, `WeakMap`, `WeakSet`, `WeakRef`, `Blob`, `FormData`, `Headers`, `Request`, `Response`, an abort controller or signal, a stream — is passed through as it is, so the builder and the built object share it.
 

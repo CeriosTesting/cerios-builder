@@ -485,7 +485,12 @@ export abstract class CeriosBuilder<T extends object> {
 	 * @private
 	 */
 	private runValidators(): ValidatorFailures {
-		return runValidatorsAgainst(this._validators, this._actual);
+		if (this._validators.length === 0) {
+			return runValidatorsAgainst(this._validators, this._actual);
+		}
+		// A copy, not the live state: a validator that changes what it is given (sorting an
+		// array in place is enough) must not change the builder.
+		return runValidatorsAgainst(this._validators, deepClone(this._actual));
 	}
 
 	/**
@@ -600,7 +605,9 @@ export abstract class CeriosBuilder<T extends object> {
 		return this.instantiateBuilder(
 			{
 				...this._actual,
-				[key]: value,
+				// Copied on the way in: the caller keeps the original, and changing it later
+				// must not change what this builder builds.
+				[key]: deepClone(value),
 			},
 			this._requiredFields,
 			this._validators,
@@ -618,7 +625,7 @@ export abstract class CeriosBuilder<T extends object> {
 		return this.instantiateBuilder(
 			{
 				...this._actual,
-				...props,
+				...deepClone(props),
 			},
 			this._requiredFields,
 			this._validators,
@@ -657,7 +664,7 @@ export abstract class CeriosBuilder<T extends object> {
 			current = current[key] as Record<string, unknown>;
 		}
 
-		current[keys[keys.length - 1]] = value;
+		current[keys[keys.length - 1]] = deepClone(value);
 
 		return this.instantiateBuilder(newActual, this._requiredFields, this._validators) as BuilderWithProperty<
 			this,
@@ -686,7 +693,7 @@ export abstract class CeriosBuilder<T extends object> {
 		return this.instantiateBuilder(
 			{
 				...this._actual,
-				[key]: [...currentArray, value],
+				[key]: [...currentArray, deepClone(value)],
 			},
 			this._requiredFields,
 			this._validators,

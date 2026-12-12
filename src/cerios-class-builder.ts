@@ -839,7 +839,9 @@ export class CeriosClassBuilder<T extends object> {
 		assertNotGetterOnly(this.getClassConstructor(), key);
 		const newBuilder = this.createBuilder({
 			...this._actual,
-			[key]: value,
+			// Copied on the way in: the caller keeps the original, and changing it later must
+			// not change what this builder builds.
+			[key]: deepClone(value),
 		});
 		return newBuilder as ClassBuilderWithProperty<this, T, K>;
 	}
@@ -860,7 +862,7 @@ export class CeriosClassBuilder<T extends object> {
 		}
 		const newBuilder = this.createBuilder({
 			...this._actual,
-			...props,
+			...deepClone(props),
 		});
 		return newBuilder as ClassBuilderWithProperty<this, T, K>;
 	}
@@ -914,7 +916,7 @@ export class CeriosClassBuilder<T extends object> {
 			current = current[key] as Record<string, unknown>;
 		}
 
-		current[keys[keys.length - 1]] = value;
+		current[keys[keys.length - 1]] = deepClone(value);
 
 		const newBuilder = this.createBuilder(newActual);
 		return newBuilder as ClassBuilderWithProperty<this, T, P>;
@@ -993,7 +995,12 @@ export class CeriosClassBuilder<T extends object> {
 	 * @private
 	 */
 	private runValidators(): ValidatorFailures {
-		return runValidatorsAgainst(this._validators, this._actual);
+		if (this._validators.length === 0) {
+			return runValidatorsAgainst(this._validators, this._actual);
+		}
+		// A copy, not the live state: a validator that changes what it is given (sorting an
+		// array in place is enough) must not change the builder.
+		return runValidatorsAgainst(this._validators, deepClone(this._actual));
 	}
 
 	/**
@@ -1108,7 +1115,7 @@ export class CeriosClassBuilder<T extends object> {
 		const currentArray = (this._actual[key as keyof T] as Array<V> | undefined) ?? [];
 		const newBuilder = this.createBuilder({
 			...this._actual,
-			[key]: [...currentArray, value],
+			[key]: [...currentArray, deepClone(value)],
 		});
 		return newBuilder as ClassBuilderWithProperty<this, T, K>;
 	}
