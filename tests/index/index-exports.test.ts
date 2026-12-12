@@ -67,6 +67,11 @@ describe("public export surface", () => {
 	it("exports the required-fields helper types", () => {
 		expectTypeOf<RequiredKeys<User>>().toEqualTypeOf<"id" | "name">();
 		expectTypeOf<RequiredFieldsRecord<User>>().toEqualTypeOf<{ id: true; name: true }>();
+		// A required property that allows null may be left out; every other one must be listed.
+		expectTypeOf<RequiredFieldsRecord<{ id: string; middleName: string | null; age?: number }>>().toEqualTypeOf<{
+			id: true;
+			middleName?: true;
+		}>();
 	});
 
 	it("exports the constructor options type both auto builders accept", () => {

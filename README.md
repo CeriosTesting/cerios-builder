@@ -283,7 +283,7 @@ class UserBuilder extends CeriosAutoBuilder<User>() {
 
 ### Record form vs array form
 
-The **record form** (`{ id: true, ... }`) is exhaustive: add a required property to `User` and this line fails to compile, so runtime validation cannot silently fall behind. The **array form** is validated against your type but not checked for completeness — use it when you need nested dot-notation paths:
+The **record form** (`{ id: true, ... }`) is exhaustive: add a required property to `User` and this line fails to compile, so runtime validation cannot silently fall behind. A listed field must hold a value: `null` and `undefined` both count as missing. For that reason a required property whose type allows `null` (`middleName: string | null`) is the one kind you may leave out of the record — list it only if `null` should be rejected. The **array form** is validated against your type but not checked for completeness — use it when you need nested dot-notation paths:
 
 ```typescript
 super(data, {

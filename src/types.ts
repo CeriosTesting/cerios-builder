@@ -243,6 +243,10 @@ export type WritableKeys<T> = {
  * Full derivation from T alone is impossible - types are erased before runtime, so the
  * key list has to exist as a value somewhere. This is the closest the compiler can enforce.
  *
+ * A required property whose type allows `null` (`middleName: string | null`) may be left out.
+ * A listed field counts `null` as missing at runtime, so being forced to list such a property
+ * made its legitimate `null` value impossible to build. List it anyway to reject `null`.
+ *
  * @template T - The type being built
  *
  * @example
@@ -251,7 +255,22 @@ export type WritableKeys<T> = {
  * builder.setRequiredFields({ id: true, name: true });
  * ```
  */
-export type RequiredFieldsRecord<T> = { [K in RequiredKeys<T>]: true };
+// Mapped over the keys of the two-part shape so the result is one plain object type
+// (`{ id: true; middleName?: true }`) rather than an intersection, in hovers and in errors.
+export type RequiredFieldsRecord<T> = {
+	[K in keyof RequiredFieldsShape<T>]: RequiredFieldsShape<T>[K];
+};
+
+/**
+ * The two halves of {@link RequiredFieldsRecord}: required keys that must be listed, and
+ * required keys whose type allows `null`, which may be.
+ * @internal
+ */
+type RequiredFieldsShape<T> = {
+	[K in RequiredKeys<T> as null extends T[K] ? never : K]: true;
+} & {
+	[K in RequiredKeys<T> as null extends T[K] ? K : never]?: true;
+};
 
 /**
  * Converts a union type into an intersection of its members, by putting the union in
