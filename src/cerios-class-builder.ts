@@ -6,6 +6,7 @@ import {
 	deepClone,
 	deepEquals,
 	deepHarden,
+	findMissingRequiredFields,
 	pickRequiredRoots,
 	toRequiredPaths,
 } from "./auto-builder-core";
@@ -962,35 +963,7 @@ export class CeriosClassBuilder<T extends object> {
 	 * @private
 	 */
 	private validateRequiredFields(): string[] {
-		const requiredPaths = this.getRequiredTemplate();
-		const missing: string[] = [];
-		// Mirrors `missing` so the duplicate check below is O(1) instead of a linear scan.
-		const seen = new Set<string>();
-
-		for (const path of requiredPaths) {
-			const keys = path.split(".");
-			let current: unknown = this._actual;
-
-			for (let i = 0; i < keys.length; i++) {
-				const key = keys[i];
-				if (current === null || current === undefined || typeof current !== "object" || !(key in current)) {
-					missing.push(path);
-					seen.add(path);
-					break;
-				}
-				current = (current as Record<string, unknown>)[key];
-			}
-
-			// Check if the final value is null or undefined
-			if (current === null || current === undefined) {
-				if (!seen.has(path)) {
-					missing.push(path);
-					seen.add(path);
-				}
-			}
-		}
-
-		return missing;
+		return findMissingRequiredFields(this._actual, this.getRequiredTemplate());
 	}
 
 	/**

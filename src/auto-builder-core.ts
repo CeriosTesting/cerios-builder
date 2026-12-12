@@ -914,12 +914,68 @@ export interface BaseViewRemovalApi<Data> {
 }
 
 /**
+ * Whether the object has an own property with exactly this name.
+ *
+ * A required field is normally a dot-notation path (`"address.city"`), but a property's own
+ * name may contain a dot too (`"odata.type"`). When the state holds a property under the full
+ * name, that property is what the required field refers to.
+ *
+ * @internal
+ */
+function hasOwnKey(obj: object, key: string): boolean {
+	return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+/**
+ * Reads the value a required-field path points at, or `undefined` when any step is absent.
+ * @internal
+ */
+function readRequiredPath(actual: object, path: string): unknown {
+	if (hasOwnKey(actual, path)) {
+		return (actual as Record<string, unknown>)[path];
+	}
+	let current: unknown = actual;
+	for (const key of path.split(".")) {
+		if (current === null || current === undefined || typeof current !== "object" || !(key in current)) {
+			return undefined;
+		}
+		current = (current as Record<string, unknown>)[key];
+	}
+	return current;
+}
+
+/**
+ * Returns the required-field paths that are not set in the builder state, in the order given.
+ * A field holding `null` or `undefined` counts as not set.
+ *
+ * Shared by both base builders, which previously held identical private copies. Those copies
+ * split every path on `.` unconditionally, so a property whose own name contains a dot
+ * (`"odata.type"`) was always reported missing.
+ *
+ * @param actual - The current builder state
+ * @param requiredPaths - The required field paths to check
+ * @internal
+ */
+export function findMissingRequiredFields(actual: object, requiredPaths: ReadonlyArray<string>): string[] {
+	const missing = new Set<string>();
+	for (const path of requiredPaths) {
+		const value = readRequiredPath(actual, path);
+		if (value === null || value === undefined) {
+			missing.add(path);
+		}
+	}
+	return [...missing];
+}
+
+/**
  * Picks the properties to keep when clearing optional properties.
  *
  * A required path may be nested (`"address.city"`), in which case the whole root property
  * (`address`) is preserved - the required leaf cannot survive without it. Shared by both
  * base builders so the two cannot drift; `CeriosClassBuilder` previously treated
  * `"address.city"` as a single literal key, found no match, and dropped `address` entirely.
+ *
+ * A property whose own name contains a dot (`"odata.type"`) is kept under that full name.
  *
  * @internal
  */
@@ -929,7 +985,7 @@ export function pickRequiredRoots<T extends object>(
 ): Partial<T> {
 	const kept: Partial<T> = {};
 	for (const path of requiredPaths) {
-		const rootKey = path.split(".")[0] as keyof T;
+		const rootKey = (hasOwnKey(actual, path) ? path : path.split(".")[0]) as keyof T;
 		if (rootKey in actual && !(rootKey in kept)) {
 			kept[rootKey] = actual[rootKey];
 		}
