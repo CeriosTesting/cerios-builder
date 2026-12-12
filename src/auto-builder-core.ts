@@ -88,6 +88,11 @@ export const RESERVED_BUILDER_NAMES = [
 	// builder and `JSON.stringify(builder)` does not pick up a setter function.
 	"then",
 	"toJSON",
+	// Not a real member either. Jest, Playwright and Jasmine treat any value whose
+	// `asymmetricMatch` is a function as an asymmetric matcher (`expect.anything()`) and call
+	// it to decide equality. A generated setter there returned a new builder, which is truthy,
+	// so a builder passed to a matcher by mistake matched every value.
+	"asymmetricMatch",
 ] as const;
 
 /**
@@ -494,9 +499,10 @@ export const autoSetterHandler: ProxyHandler<object> = {
 		// Reserved names are checked before `prop in target` so this branch stays the single
 		// source of truth: a name is reserved because the list says so, not because it happens
 		// to resolve on the prototype chain today. `SetterName` is derived from the same list,
-		// so the generated types and this runtime can never disagree. `then`/`toJSON` are the
-		// two entries with no backing member; `Reflect.get` returns undefined for them, which
-		// is exactly what makes `await builder` resolve and `JSON.stringify` skip them.
+		// so the generated types and this runtime can never disagree. `then`, `toJSON` and
+		// `asymmetricMatch` are the entries with no backing member; `Reflect.get` returns
+		// undefined for them, which is exactly what makes `await builder` resolve,
+		// `JSON.stringify` skip them, and test frameworks see a plain object.
 		// `auto-builder-core-reserved-names.test.ts` fails if a member escapes the list.
 		if (RESERVED_SET.has(prop)) {
 			return Reflect.get(target, prop, receiver);

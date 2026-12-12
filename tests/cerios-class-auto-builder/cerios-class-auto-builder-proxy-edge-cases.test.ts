@@ -79,6 +79,15 @@ describe("CeriosClassAutoBuilder - proxy edge cases", () => {
 		expect(() => JSON.stringify(builder)).not.toThrow();
 	});
 
+	it("is not mistaken for an asymmetric matcher by Jest-style test frameworks", () => {
+		// Jest, Playwright and Jasmine call `value.asymmetricMatch(other)` when it is a function
+		// and take a truthy result as "equal". A generated setter there returned a builder, so
+		// a builder passed to a matcher by mistake (a forgotten .build()) matched anything.
+		const builder = SimpleBuilder.create().id("1") as unknown as Record<string, unknown>;
+
+		expect(builder.asymmetricMatch).toBeUndefined();
+	});
+
 	it("should not throw on console.log / inspection", () => {
 		const builder = SimpleBuilder.create().id("1");
 		expect(() => console.log(builder)).not.toThrow();

@@ -30,9 +30,10 @@ class InstanceBuilder extends CeriosClassAutoBuilder(Instance) {
 
 const RESERVED = new Set<string>(RESERVED_BUILDER_NAMES);
 
-// `then` and `toJSON` are reserved without being real members: the proxy intercepts them so
-// `await builder` resolves and `JSON.stringify(builder)` does not serialise a setter.
-const RESERVED_WITHOUT_MEMBER = new Set(["then", "toJSON"]);
+// `then`, `toJSON` and `asymmetricMatch` are reserved without being real members: the proxy
+// intercepts them so `await builder` resolves, `JSON.stringify(builder)` does not serialise a
+// setter, and Jest does not mistake a builder for an asymmetric matcher.
+const RESERVED_WITHOUT_MEMBER = new Set(["then", "toJSON", "asymmetricMatch"]);
 
 // `__proto__` is the reverse: a real member that must NOT be reserved. Reserving it
 // generated a `__proto__Prop` setter which mapped back to the `__proto__` key and

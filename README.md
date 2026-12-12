@@ -168,7 +168,7 @@ class PostBuilder extends CeriosAutoBuilder<Post>() {
 
 ### Reserved Names and Non-Identifier Keys
 
-- A property whose name collides with a builder method — `build`, `clone`, `then`, `toJSON`, `setRequiredFields`, `addValidator`, and the other builder members — gets a **`Prop`-suffixed** setter instead, and the real method keeps its name:
+- A property whose name collides with a builder method — `build`, `clone`, `then`, `toJSON`, `asymmetricMatch`, `setRequiredFields`, `addValidator`, and the other builder members — gets a **`Prop`-suffixed** setter instead, and the real method keeps its name:
 
   ```typescript
   type Config = { url: string; build: number };
