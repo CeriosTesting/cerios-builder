@@ -279,6 +279,8 @@ super(data, {
 });
 ```
 
+A path follows nested objects only. It stops at an array, at a built-in value such as `Date`, `Map` or `Set`, and at a type it already passed through — for a self-referencing `interface Category { parent?: Category }`, `"parent"` is a valid path and `"parent.name"` is not.
+
 > Deriving the list from the type alone is not possible — types are erased before runtime, so the keys must exist as a value somewhere.
 
 ### Dynamic requirements: `setRequiredFields()`

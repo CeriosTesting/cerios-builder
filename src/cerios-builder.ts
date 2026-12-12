@@ -12,8 +12,11 @@ import { ValidatorFailures, runValidatorsAgainst, throwIfInvalid } from "./build
 import {
 	BuilderTargetMarker,
 	DeepReadonly,
+	IsTypeInList,
+	MaxPathDepth,
 	NoRemovedRequiredProperties,
 	OptionalKeys,
+	PathLeaf,
 	RemovedRequiredProperties,
 	RequiredFieldsRecord,
 	RequiredKeys,
@@ -286,15 +289,37 @@ export type BuilderComposerFromFactory<F extends (...args: never[]) => unknown> 
 /**
  * Helper type to represent a path through an object structure
  * Handles optional properties by unwrapping them with NonNullable
+ *
+ * A path stops at an array, at a built-in value ({@link PathLeaf}), at a type that is already
+ * on the path (a self-reference such as `parent?: Category`), and at {@link MaxPathDepth}
+ * levels. Without the last two, a self-referencing type recursed without end and the builder
+ * class failed to compile with TS2589.
+ *
+ * @template T - The object type at the current level
+ * @template Seen - The object types on the path so far, T last
  */
-type PathImpl<T, K extends keyof T = keyof T> = K extends string | number
+type PathImpl<T, Seen extends unknown[] = [T], K extends keyof T = keyof T> = K extends string | number
 	? NonNullable<T[K]> extends object
-		? NonNullable<T[K]> extends Array<unknown>
+		? NonNullable<T[K]> extends Array<unknown> | PathLeaf
 			? K
-			: K | `${K}.${PathImpl<NonNullable<T[K]>> & string}`
+			: Seen["length"] extends MaxPathDepth
+				? K
+				: IsTypeInList<NonNullable<T[K]>, Seen> extends true
+					? K
+					: K | `${K}.${PathImpl<NonNullable<T[K]>, [...Seen, NonNullable<T[K]>]> & string}`
 		: K
 	: never;
 
+/**
+ * The valid dot-notation paths through T: every root key, and every nested key reachable
+ * through object-typed properties (`"address"`, `"address.city"`).
+ *
+ * A path does not continue into an array, into a built-in value such as `Date`, `Map` or `Set`,
+ * or back into a type it already passed through: for `interface Category { parent?: Category }`
+ * the paths are `"parent"` and the other root keys, not `"parent.parent"`.
+ *
+ * @template T - The type being built
+ */
 export type Path<T> = PathImpl<T>;
 
 /**

@@ -13,8 +13,11 @@ import { CeriosBuilderError, ValidatorFailures, runValidatorsAgainst, throwIfInv
 import type {
 	BuilderTargetMarker,
 	DeepReadonly,
+	IsTypeInList,
+	MaxPathDepth,
 	NoRemovedRequiredProperties,
 	OptionalKeys,
+	PathLeaf,
 	RemovedRequiredProperties,
 	RequiredFieldsRecord,
 	RequiredKeys,
@@ -473,18 +476,45 @@ export type ClassBuilderComposerFromFactory<F extends (...args: never[]) => unkn
  * Helper type to represent a path through an object structure for class properties.
  * Only considers data properties (excludes methods).
  * Handles optional properties by unwrapping them with NonNullable.
+ *
+ * A path stops at an array, at a built-in value ({@link PathLeaf}), at a type that is already
+ * on the path (a self-reference such as `parent?: TreeNode`), and at {@link MaxPathDepth}
+ * levels. Without the last two, a self-referencing class recursed without end and the builder
+ * class failed to compile with TS2589.
+ *
+ * @template T - The class type at the current level
+ * @template Seen - The types on the path so far, T last
  * @internal
  */
-type PathImpl<T, K extends keyof DataPropertiesOnly<T> = keyof DataPropertiesOnly<T>> = K extends string | number
+type PathImpl<
+	T,
+	Seen extends unknown[] = [T],
+	K extends keyof DataPropertiesOnly<T> = keyof DataPropertiesOnly<T>,
+> = K extends string | number
 	? NonNullable<DataPropertiesOnly<T>[K]> extends object
-		? NonNullable<DataPropertiesOnly<T>[K]> extends Array<unknown>
+		? NonNullable<DataPropertiesOnly<T>[K]> extends Array<unknown> | PathLeaf
 			? K
-			: K | `${K}.${PathImpl<NonNullable<DataPropertiesOnly<T>[K]>> & string}`
+			: Seen["length"] extends MaxPathDepth
+				? K
+				: IsTypeInList<NonNullable<DataPropertiesOnly<T>[K]>, Seen> extends true
+					? K
+					:
+							| K
+							| `${K}.${PathImpl<
+									NonNullable<DataPropertiesOnly<T>[K]>,
+									[...Seen, NonNullable<DataPropertiesOnly<T>[K]>]
+							  > &
+									string}`
 		: K
 	: never;
 
 /**
  * Type representing valid dot-notation paths through class data properties.
+ *
+ * A path does not continue into an array, into a built-in value such as `Date`, `Map` or `Set`,
+ * or back into a class it already passed through: for `class TreeNode { parent?: TreeNode }`
+ * the paths are `"parent"` and the other root keys, not `"parent.parent"`.
+ *
  * @template T - The class type
  */
 export type ClassPath<T> = PathImpl<T>;

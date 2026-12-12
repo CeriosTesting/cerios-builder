@@ -175,7 +175,48 @@ export type RequiredKeys<T> = {
  * which is what makes it able to see the `readonly` modifier that assignability ignores.
  * @internal
  */
-type IfEquals<X, Y, A, B> = (<V>() => V extends X ? 1 : 2) extends <V>() => V extends Y ? 1 : 2 ? A : B;
+export type IfEquals<X, Y, A, B> = (<V>() => V extends X ? 1 : 2) extends <V>() => V extends Y ? 1 : 2 ? A : B;
+
+/**
+ * Built-in object types a required-field path stops at.
+ *
+ * `Path` / `ClassPath` follow object-typed properties to offer nested paths. Following these
+ * would offer their members instead (`"createdAt.getTime"`, `"lookup.size"`), which are never
+ * fields of the object being built.
+ * @internal
+ */
+export type PathLeaf =
+	| Date
+	| RegExp
+	| Error
+	| ReadonlyMap<unknown, unknown>
+	| ReadonlySet<unknown>
+	| WeakMap<object, unknown>
+	| WeakSet<object>
+	| Promise<unknown>
+	| ArrayBuffer
+	| ArrayBufferView
+	| ((...args: never[]) => unknown);
+
+/**
+ * Whether V is, exactly, one of the types in the tuple Seen.
+ *
+ * `Path` / `ClassPath` keep the types on the path they are walking in Seen, and stop when one
+ * comes round again: a self-referencing type (`parent?: Category`) would otherwise recurse
+ * without end. The comparison is exact rather than by assignability, so an unrelated nested
+ * type that merely happens to be assignable to an ancestor is still followed.
+ * @internal
+ */
+export type IsTypeInList<V, Seen extends unknown[]> = Seen extends [infer Head, ...infer Rest]
+	? IfEquals<V, Head, true, IsTypeInList<V, Rest>>
+	: false;
+
+/**
+ * How many levels deep `Path` / `ClassPath` follow nested objects. A safety net next to
+ * {@link IsTypeInList}, for generic types that produce a new type at every level.
+ * @internal
+ */
+export type MaxPathDepth = 12;
 
 /**
  * Helper type to extract the writable (non-`readonly`) keys of a type.
