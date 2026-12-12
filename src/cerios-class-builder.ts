@@ -85,6 +85,15 @@ function getterOnlyKeys(ctor: ClassConstructor<object>): ReadonlySet<string> {
 const PROBE_DEFAULTS_CACHE = new WeakMap<object, Record<string, unknown> | null>();
 
 /**
+ * The validators that run on the built instance instead of on the collected values: the
+ * wrappers `addInstanceValidator()` creates. They travel in the builder's one validator
+ * list, and this is what tells the two kinds apart. Weak, so a builder that goes away takes
+ * its validators with it.
+ * @internal
+ */
+const INSTANCE_VALIDATORS = new WeakSet<object>();
+
+/**
  * The property values a target class produces when constructed with no data at all.
  *
  * This is what separates a field initializer's untouched default from a value the
@@ -761,7 +770,7 @@ export class CeriosClassBuilder<T extends object> {
 	 * variants. Values the constructor derived from the data are left alone; the rest are
 	 * assigned afterwards, per key - see `shouldAssign`.
 	 */
-	private instantiate(): T {
+	private instantiate(validatedBy?: string): T {
 		const ctor = this.getClassConstructor();
 		// Cloned first: handing `this._actual` to the constructor made the built instance
 		// alias the builder's own nested state, so mutating the result mutated the builder -
@@ -782,6 +791,15 @@ export class CeriosClassBuilder<T extends object> {
 		for (const key of dataKeys) {
 			if (shouldAssign(ctor, instance, data, key, readKeys.has(key))) {
 				(instance as Partial<T>)[key] = data[key];
+			}
+		}
+
+		// Only the build variants that validate pass their name. The instance validators see
+		// the finished instance, before a frozen or sealed variant hardens it.
+		if (validatedBy !== undefined) {
+			const onInstance = this._validators.filter((validator) => INSTANCE_VALIDATORS.has(validator));
+			if (onInstance.length > 0) {
+				throwIfInvalid(validatedBy, [], () => runValidatorsAgainst(onInstance, instance));
 			}
 		}
 
@@ -996,16 +1014,58 @@ export class CeriosClassBuilder<T extends object> {
 	}
 
 	/**
+	 * Adds a validator that checks the built instance.
+	 *
+	 * A validator added with `addValidator()` runs before the class is instantiated and
+	 * receives the values collected so far, so it cannot call a method, read a getter, or see
+	 * anything the constructor derives. This one runs afterwards, on the instance the build
+	 * method is about to return.
+	 *
+	 * It returns the same as an `addValidator()` validator: `true` when valid, `false` or an
+	 * error message when not. It runs in the build variants that validate at runtime
+	 * (`build()`, `buildWithoutCompileTimeValidation()`, and the frozen and sealed variants),
+	 * after the required-field check and the `addValidator()` validators have passed. It does
+	 * not run in `buildUnsafe()`, `buildWithoutRuntimeValidation()` or `buildPartial()`.
+	 *
+	 * @param validator - Function that validates the built instance
+	 * @returns The builder instance for chaining
+	 * @throws {CeriosBuilderError} From the build method, if the validator does not return `true`
+	 *
+	 * @example
+	 * ```typescript
+	 * const order = OrderBuilder.create()
+	 *   .addInstanceValidator(order => order.total >= 0 || 'Total must not be negative')
+	 *   .lines([{ price: 10 }])
+	 *   .discount(5)
+	 *   .build();
+	 * ```
+	 */
+	addInstanceValidator(validator: (instance: T) => boolean | string): this {
+		// Kept in the same list as the `addValidator()` validators, behind a wrapper that is
+		// marked as running on the instance. A list of its own would have to be passed through
+		// `instantiateBuilder`, whose signature subclasses override and the deprecated builder's
+		// subclass constructors receive. The wrapper is new on every call, so the caller's own
+		// function is never marked and can still be passed to `addValidator()` as well.
+		const onInstance = (instance: Partial<T>): boolean | string => validator(instance as T);
+		// The failure message names the validator ("Validator #0 (isAdult) returned false").
+		Object.defineProperty(onInstance, "name", { value: validator.name, configurable: true });
+		INSTANCE_VALIDATORS.add(onInstance);
+		return this.instantiateBuilder(this._actual, [...this._validators, onInstance], this._requiredFields);
+	}
+
+	/**
 	 * Runs all custom validators and returns any error messages.
 	 * @private
 	 */
 	private runValidators(): ValidatorFailures {
-		if (this._validators.length === 0) {
-			return runValidatorsAgainst(this._validators, this._actual);
+		// The instance validators wait for the instance; see `instantiate`.
+		const onValues = this._validators.filter((validator) => !INSTANCE_VALIDATORS.has(validator));
+		if (onValues.length === 0) {
+			return runValidatorsAgainst(onValues, this._actual);
 		}
 		// A copy, not the live state: a validator that changes what it is given (sorting an
 		// array in place is enough) must not change the builder.
-		return runValidatorsAgainst(this._validators, deepClone(this._actual));
+		return runValidatorsAgainst(onValues, deepClone(this._actual));
 	}
 
 	/**
@@ -1141,7 +1201,7 @@ export class CeriosClassBuilder<T extends object> {
 		const builder = asClassBuilder<T>(this);
 		builder.assertValid("build");
 
-		const instance = builder.instantiate();
+		const instance = builder.instantiate("build");
 		return instance;
 	}
 
@@ -1172,7 +1232,7 @@ export class CeriosClassBuilder<T extends object> {
 	buildWithoutCompileTimeValidation(): T {
 		this.assertValid("buildWithoutCompileTimeValidation");
 
-		const instance = this.instantiate();
+		const instance = this.instantiate("buildWithoutCompileTimeValidation");
 		return instance;
 	}
 
@@ -1208,7 +1268,7 @@ export class CeriosClassBuilder<T extends object> {
 		const builder = asClassBuilder<T>(this);
 		builder.assertValid("buildFrozen");
 
-		const instance = builder.instantiate();
+		const instance = builder.instantiate("buildFrozen");
 		return Object.freeze(instance);
 	}
 
@@ -1222,7 +1282,7 @@ export class CeriosClassBuilder<T extends object> {
 		const builder = asClassBuilder<T>(this);
 		builder.assertValid("buildDeepFrozen");
 
-		const instance = builder.instantiate();
+		const instance = builder.instantiate("buildDeepFrozen");
 		return deepHarden(instance, "freeze") as DeepReadonly<T>;
 	}
 
@@ -1236,7 +1296,7 @@ export class CeriosClassBuilder<T extends object> {
 		const builder = asClassBuilder<T>(this);
 		builder.assertValid("buildSealed");
 
-		const instance = builder.instantiate();
+		const instance = builder.instantiate("buildSealed");
 		return Object.seal(instance);
 	}
 
@@ -1250,7 +1310,7 @@ export class CeriosClassBuilder<T extends object> {
 		const builder = asClassBuilder<T>(this);
 		builder.assertValid("buildDeepSealed");
 
-		const instance = builder.instantiate();
+		const instance = builder.instantiate("buildDeepSealed");
 		return deepHarden(instance, "seal");
 	}
 

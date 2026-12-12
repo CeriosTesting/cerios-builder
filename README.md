@@ -235,7 +235,7 @@ class CreatePostRequestBuilder extends BasePostRequestBuilder(CeriosAutoBuilder<
 }
 ```
 
-Inside the function, `this` exposes a setter for every property of the base type plus the brand-free part of the build/state API: `buildPartial()`, `buildUnsafe()`, `buildWithoutCompileTimeValidation()`, `clone()`, `addValidator()`, `removeRequiredProperty()`, and `clearOptionalProperties()` — so shared methods can fork, validate, remove, and build. (The compile-gated variants like `build()` need the derived builder's brand and stay derived-only. `removeOptionalProperty()` stays derived-only too: a derived type may make an optional base property required, and its builder then no longer accepts that key there.) Each derived builder keeps its own full API: all setters, per-builder required fields, and the static `from()`. Setter calls in shared methods brand the build gate like any other setter, so `create().addTag("x")` counts toward compile-time validation — and if your lint requires explicit return types, `BuilderWith<this, "tags">` (or `ClassBuilderWith<>`) works on shared methods as in [Custom Methods](#-custom-methods). This is the one place to leave the builder class off: inside a base-builder function there is no concrete builder class to name, so the keys don't autocomplete here. The `BuilderExtension<TBuilder, TShared>` return type is what keeps the derived setters and statics visible on the result — don't leave it off.
+Inside the function, `this` exposes a setter for every property of the base type plus the brand-free part of the build/state API: `buildPartial()`, `buildUnsafe()`, `buildWithoutCompileTimeValidation()`, `clone()`, `addValidator()` (and `addInstanceValidator()` on a class builder), `removeRequiredProperty()`, and `clearOptionalProperties()` — so shared methods can fork, validate, remove, and build. (The compile-gated variants like `build()` need the derived builder's brand and stay derived-only. `removeOptionalProperty()` stays derived-only too: a derived type may make an optional base property required, and its builder then no longer accepts that key there.) Each derived builder keeps its own full API: all setters, per-builder required fields, and the static `from()`. Setter calls in shared methods brand the build gate like any other setter, so `create().addTag("x")` counts toward compile-time validation — and if your lint requires explicit return types, `BuilderWith<this, "tags">` (or `ClassBuilderWith<>`) works on shared methods as in [Custom Methods](#-custom-methods). This is the one place to leave the builder class off: inside a base-builder function there is no concrete builder class to name, so the keys don't autocomplete here. The `BuilderExtension<TBuilder, TShared>` return type is what keeps the derived setters and statics visible on the result — don't leave it off.
 
 For class hierarchies the shape is identical; the base class may be abstract, because it is only used as a type:
 
@@ -326,6 +326,42 @@ const user = UserBuilder.create()
 - Every validator runs; all failure messages are joined into a single error.
 - A validator returning `false` is identified by index and function name; returning `undefined` (a forgotten `return`) or an empty string is treated as a failure, not a pass.
 - Prefer returning a message string over `false`: the message then says what is wrong instead of only which validator failed.
+
+#### Validating the built instance: `addInstanceValidator()`
+
+On a class builder, an `addValidator()` validator runs before the class is instantiated. It receives the values collected so far, so it cannot call a method, read a getter, or see anything the constructor derives. `addInstanceValidator()` adds a validator that runs afterwards, on the instance the build method is about to return:
+
+```typescript
+class Order {
+	lines!: OrderLine[];
+	discount!: number;
+
+	constructor(data?: Partial<Order>) {
+		if (data) Object.assign(this, data);
+	}
+
+	get total(): number {
+		return this.lines.reduce((sum, line) => sum + line.price, 0) - this.discount;
+	}
+}
+
+class OrderBuilder extends CeriosClassAutoBuilder(Order) {
+	static create() {
+		return new OrderBuilder().addInstanceValidator((order) => order.total >= 0 || "Total must not be negative");
+	}
+}
+
+OrderBuilder.create()
+	.lines([{ price: 10 }])
+	.discount(25)
+	.build();
+// CeriosBuilderError: Validation failed: Total must not be negative
+```
+
+- It returns the same as any validator: `true`, `false`, or a message.
+- It runs in the same build variants, after the required-field check and the `addValidator()` validators have passed. If one of those fails, the class is not instantiated and the instance validators do not run.
+- It runs before `buildFrozen()`, `buildDeepFrozen()`, `buildSealed()` and `buildDeepSealed()` freeze or seal the result.
+- Class builders only. A plain-object builder has no instance; its `addValidator()` already sees the whole object.
 
 ### Handling errors: `CeriosBuilderError`
 
@@ -699,7 +735,7 @@ test("free products skip payment", () => {
 - **`Prop`-suffixed setters** (for properties named after a builder member, like `buildProp`) are not linked to the property declaration, so Ctrl+Click on them does not open the property. All other setters are linked.
 - **A property literally named `<builder member>Prop`** (`buildProp`, `cloneProp`, `thenProp`, …) gets no setter. That name is taken by the `Prop`-suffixed setter of the property `build`, `clone` or `then`, and generating both would be ambiguous. If such a property is required, `build()` still asks for it — set it through `new Builder({ buildProp: value })` or `Builder.from(instance)`.
 - **A union type as the target only gets setters for the keys every member has.** For `type Shape = { kind: "circle"; radius: number } | { kind: "square"; side: number }`, the builder has a `kind` setter and nothing else, and `build()` cannot pass the compile-time check (its error mentions a `this` of type `never`). Write one builder per member — `CeriosAutoBuilder<Circle>()` and `CeriosAutoBuilder<Square>()` — and let each `build()` return its own member of the union.
-- **Validators on a class builder receive the collected values, not an instance.** They run before the class is instantiated, so `person instanceof Person` is `false` and methods and getters are not there, even though the parameter type (`Partial<Person>`) lists them. Validate plain values in a validator; check anything that needs the instance on the result of `build()`.
+- **Validators on a class builder receive the collected values, not an instance.** They run before the class is instantiated, so `person instanceof Person` is `false` and methods and getters are not there, even though the parameter type (`Partial<Person>`) lists them. Use [`addInstanceValidator()`](#validating-the-built-instance-addinstancevalidator) for a check that needs the instance.
 - **A class field with a default value still has to be set** to pass the compile-time check. `status: string = "open"` and `status!: string` are the same type, so the builder cannot know the class supplies the value. The default is still applied when you skip the setter and call `buildUnsafe()`; the usual answer is a factory that sets it (`static createWithDefaults(): ClassBuilderWith<TicketBuilder, "status">`). A runtime `requiredFields` entry for such a field also only counts values set on the builder.
 - **A class that keeps state in `#private` fields, a closure or a `WeakMap`** cannot be copied field by field, and the builder cannot detect that. Give it a [`builderClone`](#classes-the-builder-cannot-copy-builderclone) method.
 
@@ -740,7 +776,7 @@ To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAut
 
 ### Instance methods
 
-`build()`, `buildWithoutRuntimeValidation()`, `buildWithoutCompileTimeValidation()`, `buildUnsafe()`, `buildPartial()`, `buildFrozen()`, `buildDeepFrozen()`, `buildSealed()`, `buildDeepSealed()`, `addValidator()`, `setRequiredFields()`, `removeOptionalProperty()`, `removeRequiredProperty()`, `clearOptionalProperties()`, `clone()` — see the sections above.
+`build()`, `buildWithoutRuntimeValidation()`, `buildWithoutCompileTimeValidation()`, `buildUnsafe()`, `buildPartial()`, `buildFrozen()`, `buildDeepFrozen()`, `buildSealed()`, `buildDeepSealed()`, `addValidator()`, `addInstanceValidator()` (class builders), `setRequiredFields()`, `removeOptionalProperty()`, `removeRequiredProperty()`, `clearOptionalProperties()`, `clone()` — see the sections above.
 
 ### Statics
 

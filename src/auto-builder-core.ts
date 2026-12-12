@@ -39,6 +39,8 @@ export const RESERVED_BUILDER_NAMES = [
 	// Public configuration and state helpers.
 	"clone",
 	"addValidator",
+	// Class builders only. Reserved for both, like the internal helpers below.
+	"addInstanceValidator",
 	"setRequiredFields",
 	"removeOptionalProperty",
 	"removeRequiredProperty",

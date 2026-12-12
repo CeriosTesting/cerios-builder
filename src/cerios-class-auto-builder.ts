@@ -82,7 +82,20 @@ export interface ClassAutoBuilderApi<T extends object>
 			DataPropertiesOnly<T> & object,
 			InternalClassBrand<WritableDataProperties<T>>,
 			ClassPath<T>
-		> {}
+		> {
+	/**
+	 * Adds a validator that checks the built instance, so it can call its methods and read
+	 * its getters. `addValidator()` validators run before the class is instantiated and only
+	 * see the values collected so far.
+	 *
+	 * Returns `true` when valid, `false` or an error message when not. Runs in the build
+	 * variants that validate at runtime, after the required-field check and the
+	 * `addValidator()` validators have passed.
+	 *
+	 * Generic-`Self` shaped for the same reason as `clone`.
+	 */
+	addInstanceValidator<Self>(this: Self, validator: (instance: T) => boolean | string): Self;
+}
 
 /**
  * The typed abstract constructor returned by {@link CeriosClassAutoBuilder}.
@@ -124,7 +137,7 @@ export type ClassAutoBuilderConstructor<T extends object> = (abstract new (
  *   build gate - set strengthened properties through the derived builder's own setter.
  * - Of the build/state API only the members every derived builder can satisfy are visible:
  *   `buildPartial`, `buildUnsafe`, `buildWithoutCompileTimeValidation`, and `clone`,
- *   `addValidator`, `removeRequiredProperty`, `clearOptionalProperties` (in the same
+ *   `addValidator`, `addInstanceValidator`, `removeRequiredProperty`, `clearOptionalProperties` (in the same
  *   generic-`Self` shape the setters use, so they keep returning the concrete builder type).
  *   The validated build variants gate on a brand the base view cannot know, and members like
  *   `setRequiredFields` take types contravariant in TBase; either would reject every derived
@@ -161,6 +174,8 @@ export type ClassAutoBuilderBase<TBase extends object> = abstract new (
 		clone<Self>(this: Self): Self;
 		/** Adds a custom validator that runs during build. */
 		addValidator<Self>(this: Self, validator: (obj: Partial<TBase>) => boolean | string): Self;
+		/** Adds a validator that checks the built instance; see `addInstanceValidator` on the builder. */
+		addInstanceValidator<Self>(this: Self, validator: (instance: TBase) => boolean | string): Self;
 	};
 
 /**
