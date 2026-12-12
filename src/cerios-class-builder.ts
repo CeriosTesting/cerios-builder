@@ -1061,11 +1061,15 @@ export class CeriosClassBuilder<T extends object> {
 	}
 
 	/**
-	 * Clears all optional properties from the builder, keeping only required data properties.
-	 * Uses the combined required-field template from static defaults and instance-level fields.
-	 * If no required fields are configured, all properties are cleared.
+	 * Removes every data property that is not one of the builder's runtime required fields -
+	 * the static `requiredDataProperties` plus the fields passed to the constructor or to
+	 * `setRequiredFields()`. A nested required path keeps its whole root property.
 	 *
-	 * @returns A new builder instance with only required properties
+	 * "Required" here means that list, not the type: types do not exist at runtime, so without
+	 * configured required fields every property is removed. The compile-time check cannot see
+	 * the clearing, so `build()` still compiles on the returned builder.
+	 *
+	 * @returns A new builder instance holding only the configured required fields
 	 *
 	 * @example
 	 * ```typescript

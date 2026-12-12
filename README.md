@@ -579,7 +579,7 @@ const fork = builder.clone();
 
 // Remove optional properties:
 builder.removeOptionalProperty("age"); // one optional key
-builder.clearOptionalProperties(); // all optional keys, required ones survive
+builder.clearOptionalProperties(); // everything except the configured requiredFields
 
 // Remove a required property - e.g. to build an invalid object for a negative test:
 const withoutName = UserBuilder.from(existingUser).removeRequiredProperty("name").buildUnsafe();
@@ -588,6 +588,8 @@ const withoutName = UserBuilder.from(existingUser).removeRequiredProperty("name"
 Everything is copy-on-write: each call returns a new builder, and builders never share mutable state with each other, with the objects they build, or with the values they are given. A builder takes its own copy of a value passed to a setter and of the seed passed to its constructor, so changing the original afterwards has no effect on the builder. A validator receives a copy as well.
 
 Values are deep-copied: plain objects, arrays, class instances, `Date`, `RegExp`, `Map`, `Set`, `Error`, `URL`, `URLSearchParams` and binary data (`Buffer`, typed arrays, `DataView`, `ArrayBuffer`). A value that cannot be copied — a `Promise`, `WeakMap`, `WeakSet`, `WeakRef`, `Blob`, `FormData`, `Headers`, `Request`, `Response`, an abort controller or signal, a stream — is passed through as it is, so the builder and the built object share it.
+
+`clearOptionalProperties()` keeps the properties listed in the builder's [runtime `requiredFields`](#-required-fields-and-validators) and removes the rest. Types do not exist at runtime, so that list is the only way the builder can tell which properties are required: **without `requiredFields` it removes every property**. The compile-time check cannot see the clearing either, so `build()` still compiles afterwards — configure `requiredFields` on a builder you call this on, and `build()` will report anything that went missing.
 
 After `removeRequiredProperty`, the compile-time-checked variants (`build()`, `buildFrozen()`, …) no longer compile on that builder — their error lists the removed property. Use `buildUnsafe()` or `buildPartial()` to get the incomplete object. Setting the property again on that same builder does not lift this (the compile-time tracking cannot forget a removal); since builders are immutable, build from the builder you had before the removal instead.
 

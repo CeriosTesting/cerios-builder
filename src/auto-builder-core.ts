@@ -903,7 +903,23 @@ export interface CommonAutoBuilderApi<T extends object, Data extends object, Req
 	removeRequiredProperty<K extends RequiredKeys<Data>>(key: K): this & RemovedRequiredProperties<K>;
 
 	/**
-	 * Clears all optional properties, keeping the required ones.
+	 * Removes every property that is not one of the builder's runtime required fields - the
+	 * ones passed as `requiredFields` to the constructor or to `setRequiredFields()`. A nested
+	 * required path (`"address.city"`) keeps its whole root property.
+	 *
+	 * "Required" here means that list, not the type: types do not exist at runtime, so without
+	 * configured required fields **every property is removed**.
+	 *
+	 * The compile-time check cannot see the clearing, so `build()` still compiles on the
+	 * returned builder. With required fields configured, `build()` reports at runtime anything
+	 * that is missing.
+	 *
+	 * @example
+	 * ```typescript
+	 * // requiredFields: { id: true, name: true }
+	 * UserBuilder.create().id("1").name("Alice").email("a@x.io").clearOptionalProperties().build();
+	 * // { id: "1", name: "Alice" }
+	 * ```
 	 */
 	clearOptionalProperties(): this;
 }
@@ -926,7 +942,11 @@ export interface BaseViewRemovalApi<Data> {
 	/** Removes a required property; see `removeRequiredProperty` on the builder. */
 	removeRequiredProperty<K extends RequiredKeys<Data>>(key: K): this & RemovedRequiredProperties<K>;
 
-	/** Clears all optional properties, keeping the required ones. */
+	/**
+	 * Removes every property that is not one of the builder's runtime required fields; see
+	 * `clearOptionalProperties` on the builder. Without configured required fields every
+	 * property is removed.
+	 */
 	clearOptionalProperties(): this;
 }
 

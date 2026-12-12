@@ -276,6 +276,27 @@ describe("CeriosAutoBuilder - clearOptionalProperties", () => {
 		expect(builder.buildPartial()).toEqual({});
 	});
 
+	// Documented behaviour, pinned here: "required" means the configured required fields, not
+	// the type. Types do not exist at runtime, and the returned builder type is unchanged, so
+	// the compile-time check of build() cannot see what was cleared.
+	it("still compiles build() after clearing, and returns an empty object without required fields", () => {
+		const built: Person = PersonBuilder.create().name("John").age(30).email("j@x.io").clearOptionalProperties().build();
+
+		expect(built).toEqual({});
+	});
+
+	it("keeps a complete object buildable when the required fields are configured", () => {
+		const built = PersonBuilder.create()
+			.setRequiredFields({ name: true, age: true })
+			.name("John")
+			.age(30)
+			.email("j@x.io")
+			.clearOptionalProperties()
+			.build();
+
+		expect(built).toEqual({ name: "John", age: 30 });
+	});
+
 	it("preserves the root object of a nested required path", () => {
 		const builder = PersonBuilder.create()
 			.setRequiredFields(["name", "address.city"])
