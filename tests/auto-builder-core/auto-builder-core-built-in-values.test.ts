@@ -259,3 +259,73 @@ describe("builders holding built-in values", () => {
 		expect(sealed.content?.length).toBe(2);
 	});
 });
+
+// Plain objects, arrays and classes already found to be ordinary skip the built-in checks.
+// These pin that the shortcut never changes a result.
+describe("deepClone - shortcut for ordinary objects", () => {
+	class Order {
+		constructor(
+			public id: number,
+			public placedAt: Date,
+		) {}
+
+		label(): string {
+			return `order ${this.id}`;
+		}
+	}
+
+	class TrackedUrl extends URL {}
+
+	it("copies every instance of a class, not only the first one it meets", () => {
+		const orders = [new Order(1, new Date(0)), new Order(2, new Date(1)), new Order(3, new Date(2))];
+
+		const copies = deepClone(orders);
+
+		expect(copies).toEqual(orders);
+		copies.forEach((copy, index) => {
+			expect(copy).not.toBe(orders[index]);
+			expect(copy).toBeInstanceOf(Order);
+			expect(copy.placedAt).not.toBe(orders[index].placedAt);
+			expect(copy.label()).toBe(`order ${index + 1}`);
+		});
+	});
+
+	it("still recognises a built-in, and a subclass of one, after ordinary classes were copied", () => {
+		deepClone([new Order(1, new Date(0)), new Order(2, new Date(0))]);
+
+		const source = { plain: new URL("https://example.com/a"), tracked: new TrackedUrl("https://example.com/b") };
+		const copy = deepClone(source);
+
+		expect(copy.plain).not.toBe(source.plain);
+		expect(copy.plain.pathname).toBe("/a");
+		expect(copy.tracked).not.toBe(source.tracked);
+		expect(copy.tracked.pathname).toBe("/b");
+	});
+
+	it("copies an object without a prototype, and an array subclass", () => {
+		class Stack extends Array<number> {}
+		const bare = Object.assign(Object.create(null) as Record<string, unknown>, { nested: { value: 1 } });
+		const stack = Stack.from([1, 2, 3]);
+
+		const bareCopy = deepClone(bare);
+		const stackCopy = deepClone(stack);
+
+		expect(Object.getPrototypeOf(bareCopy)).toBeNull();
+		expect(bareCopy.nested).toEqual({ value: 1 });
+		expect(bareCopy.nested).not.toBe(bare.nested);
+		expect([...stackCopy]).toEqual([1, 2, 3]);
+		expect(stackCopy).not.toBe(stack);
+	});
+
+	it("keeps a symbol-keyed value next to string keys, in the same order", () => {
+		const tag = Symbol("tag");
+		const hidden = Symbol("hidden");
+		const source: Record<PropertyKey, unknown> = { a: 1, [tag]: "t", b: 2 };
+		Object.defineProperty(source, hidden, { value: "h", enumerable: false });
+
+		const copy = deepClone(source);
+
+		expect(Reflect.ownKeys(copy)).toEqual(["a", "b", tag]);
+		expect(copy[tag]).toBe("t");
+	});
+});

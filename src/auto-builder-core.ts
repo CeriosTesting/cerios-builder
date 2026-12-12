@@ -281,18 +281,20 @@ function cloneObject(obj: object, seen: WeakMap<object, unknown>): object {
 	const cloned = Object.create(Object.getPrototypeOf(obj) as object | null) as Record<PropertyKey, unknown>;
 	seen.set(obj, cloned);
 	// An Error keeps `message`, `stack` and `cause` as non-enumerable own properties, so
-	// the enumerable-only walk would return an Error with an empty message.
-	const keys =
-		obj instanceof Error
-			? Reflect.ownKeys(obj).filter((key) => typeof key === "string" || isEnumerableKey(obj, key))
-			: ownEnumerableKeys(obj);
+	// the enumerable-only walk would return an Error with an empty message. Only an Error
+	// pays for the per-key enumerability lookup; every other object's keys are enumerable
+	// by construction.
+	const isError = obj instanceof Error;
+	const keys = isError
+		? Reflect.ownKeys(obj).filter((key) => typeof key === "string" || isEnumerableKey(obj, key))
+		: ownEnumerableKeys(obj);
 	for (const key of keys) {
 		// defineProperty, not assignment: an own key literally named `__proto__` (which
 		// JSON.parse produces) would otherwise hit Object.prototype's setter and vanish.
 		Object.defineProperty(cloned, key, {
 			value: deepClone((obj as Record<PropertyKey, unknown>)[key], seen),
 			writable: true,
-			enumerable: isEnumerableKey(obj, key),
+			enumerable: !isError || isEnumerableKey(obj, key),
 			configurable: true,
 		});
 	}
@@ -317,7 +319,20 @@ function isEnumerableKey(obj: object, key: PropertyKey): boolean {
  * @internal
  */
 export function ownEnumerableKeys(obj: object): Array<string | symbol> {
-	return Reflect.ownKeys(obj).filter((key) => isEnumerableKey(obj, key));
+	// `Object.keys` is the engine's fast path, and nearly every object has no symbol keys at
+	// all, so the per-key enumerability lookup is only paid for symbols. The order is the one
+	// `Reflect.ownKeys` gives: strings first, then symbols.
+	const keys: Array<string | symbol> = Object.keys(obj);
+	const symbols = Object.getOwnPropertySymbols(obj);
+	if (symbols.length === 0) {
+		return keys;
+	}
+	for (const symbol of symbols) {
+		if (isEnumerableKey(obj, symbol)) {
+			keys.push(symbol);
+		}
+	}
+	return keys;
 }
 
 /**
@@ -354,6 +369,14 @@ const UNCOPYABLE_GLOBALS: ReadonlyArray<string> = [
 ];
 
 /**
+ * Prototypes of classes already found to be none of the built-ins {@link cloneBuiltIn}
+ * handles, so their instances are copied property by property without asking again. Weak, so
+ * a class that goes away is not kept alive by it.
+ * @internal
+ */
+const WALKABLE_PROTOTYPES = new WeakSet<object>();
+
+/**
  * Whether the value is an instance of the global class with that name, when the runtime
  * has one.
  * @internal
@@ -378,7 +401,15 @@ function cloneWithoutWalking(obj: object): { copy: unknown } | null {
 	if (typeof ownMethod === "function") {
 		return { copy: (ownMethod as (this: object) => unknown).call(obj) };
 	}
-	const builtIn = cloneBuiltIn(obj);
+	// A plain object or array is never one of the built-ins below. Deciding that from the
+	// prototype keeps the built-in checks (some twenty `instanceof` tests) off the objects
+	// that make up almost all builder data. An object from another realm has a different
+	// `Object.prototype` and simply takes the full path.
+	const prototype = Object.getPrototypeOf(obj) as object | null;
+	if (prototype === Object.prototype || prototype === Array.prototype || prototype === null) {
+		return null;
+	}
+	const builtIn = cloneBuiltIn(obj, prototype);
 	return builtIn === null ? null : { copy: builtIn };
 }
 
@@ -399,7 +430,7 @@ function cloneWithoutWalking(obj: object): { copy: unknown } | null {
  * is not one of these built-ins
  * @internal
  */
-function cloneBuiltIn(obj: object): object | null {
+function cloneBuiltIn(obj: object, prototype: object): object | null {
 	if (ArrayBuffer.isView(obj)) {
 		if (obj instanceof DataView) {
 			return new DataView(obj.buffer.slice(obj.byteOffset, obj.byteOffset + obj.byteLength));
@@ -408,6 +439,12 @@ function cloneBuiltIn(obj: object): object | null {
 	}
 	if (obj instanceof ArrayBuffer) {
 		return obj.slice(0);
+	}
+	// The remaining checks only look at the prototype chain, so their answer is the same for
+	// every instance of a class. Remembering a class that is none of these keeps a list of a
+	// thousand `Order` instances from running the whole series a thousand times.
+	if (WALKABLE_PROTOTYPES.has(prototype)) {
+		return null;
 	}
 	if (isInstanceOfGlobal(obj, "URL")) {
 		return new URL((obj as URL).href);
@@ -418,6 +455,7 @@ function cloneBuiltIn(obj: object): object | null {
 	if (UNCOPYABLE_GLOBALS.some((name) => isInstanceOfGlobal(obj, name))) {
 		return obj;
 	}
+	WALKABLE_PROTOTYPES.add(prototype);
 	return null;
 }
 
