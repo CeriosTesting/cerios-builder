@@ -783,6 +783,28 @@ export interface CommonAutoBuilderApi<T extends object, Data extends object, Req
 }
 
 /**
+ * The removal members of the base-builder views (`AutoBuilderBase` / `ClassAutoBuilderBase`).
+ *
+ * Declared in an interface, with the same `this`-returning signatures as the concrete builders,
+ * rather than picked from them: `this` stays polymorphic here, so a shared method calling
+ * `this.clearOptionalProperties()` gets its own builder type back, and every derived builder
+ * satisfies these members with its unchanged signatures. `removeRequiredProperty` only accepts
+ * keys required in the base type, which every derived type keeps required.
+ * `removeOptionalProperty` is deliberately absent: a derived type may make an optional base
+ * property required, and its builder then no longer accepts that key.
+ *
+ * @template Data - The settable view of the base type
+ * @internal
+ */
+export interface BaseViewRemovalApi<Data> {
+	/** Removes a required property; see `removeRequiredProperty` on the builder. */
+	removeRequiredProperty<K extends RequiredKeys<Data>>(key: K): this & RemovedRequiredProperties<K>;
+
+	/** Clears all optional properties, keeping the required ones. */
+	clearOptionalProperties(): this;
+}
+
+/**
  * Picks the properties to keep when clearing optional properties.
  *
  * A required path may be nested (`"address.city"`), in which case the whole root property

@@ -71,12 +71,19 @@ declare const __unbuildable: unique symbol;
  * properties in a row (an intersection of two markers) keeps both keys instead of
  * collapsing to `never`.
  *
+ * The keys are optional so a builder missing some of the listed properties still fits a
+ * marker listing more. Inside a builder's own method, `this.removeRequiredProperty("a")
+ * .removeRequiredProperty("b")` is typed with only the last marker (the second call's `this`
+ * return re-resolves to the bare polymorphic `this`), yet it must satisfy a method annotated
+ * `BuilderWithout<this, "a" | "b", YourBuilder>`; with required keys it would not. Any marker
+ * still fails the build gate, and the build error still names every key it lists.
+ *
  * Never present at runtime - the property is declared optional and never assigned.
  *
  * @template K - The removed required property keys
  */
 export interface RemovedRequiredProperties<K extends PropertyKey> {
-	readonly [__removed]?: { readonly [P in K]: true };
+	readonly [__removed]?: { readonly [P in K]?: true };
 }
 
 /**
@@ -86,6 +93,16 @@ export interface RemovedRequiredProperties<K extends PropertyKey> {
 export interface NoRemovedRequiredProperties {
 	readonly [__removed]?: never;
 }
+
+/**
+ * `B` marked as missing the required keys `K`, or plain `B` when `K` is empty. Used by
+ * `BuilderWithout` / `ClassBuilderWithout`. The empty case must not add the marker:
+ * `RemovedRequiredProperties<never>` still fails the build gate.
+ * @internal
+ */
+export type WithRemovedRequiredProperties<B, K extends PropertyKey> = [K] extends [never]
+	? B
+	: B & RemovedRequiredProperties<K>;
 
 /**
  * The required property keys removed from a builder via `removeRequiredProperty`.

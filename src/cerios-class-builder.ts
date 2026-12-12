@@ -20,6 +20,7 @@ import type {
 	RequiredKeys,
 	TargetOfMarker,
 	UnionToIntersection,
+	WithRemovedRequiredProperties,
 	WritableKeys,
 } from "./types";
 
@@ -409,6 +410,43 @@ export type ClassBuilderWith<
 	S extends keyof TargetOfMarker<KeysFrom> = keyof DataPropertiesOnly<TargetOfMarker<B>>,
 	KeysFrom extends BuilderTargetMarker<object> = B,
 > = B & ClassBuilderWithBrand<TargetOfMarker<KeysFrom>, ClassStepKey<TargetOfMarker<KeysFrom>, S>>;
+
+/**
+ * The return type of a custom class-builder method that removes data properties - the
+ * counterpart of {@link ClassBuilderWith}. Use it to annotate a method that wraps
+ * `removeRequiredProperty` and/or `removeOptionalProperty`, typically a negative-test helper.
+ *
+ * List every data property the method removes, required or optional:
+ * - A removed **required** property keeps the compile-time-checked build variants (`build()`,
+ *   `buildFrozen()`, ...) unavailable on the result, exactly as `removeRequiredProperty` does;
+ *   their error lists the removed property. Use `buildUnsafe()` or `buildPartial()` instead.
+ * - A removed **optional** property changes nothing at the type level, exactly as
+ *   `removeOptionalProperty` does; listing it only documents what the method does.
+ *
+ * As with `ClassBuilderWith`, start with `this` in an instance method and end with the builder
+ * class, so the data properties autocomplete inside the quotes.
+ *
+ * @template B - The class-builder type returned (a concrete builder class, or `this` inside a
+ * method)
+ * @template S - The data properties this method removes
+ * @template KeysFrom - The builder class whose data properties `S` is checked against and
+ * suggested from. Defaults to `B`; pass the class when `B` is `this`, which `B` must extend.
+ *
+ * @example
+ * ```typescript
+ * class PersonBuilder extends CeriosClassAutoBuilder(Person) {
+ *   withoutName(): ClassBuilderWithout<this, "name", PersonBuilder> {
+ *     return this.removeRequiredProperty("name");
+ *   }
+ * }
+ * ```
+ */
+export type ClassBuilderWithout<
+	B extends KeysFrom,
+	// Constrained on `keyof TargetOfMarker<...>` for the same reason as `ClassBuilderWith`.
+	S extends keyof TargetOfMarker<KeysFrom>,
+	KeysFrom extends BuilderTargetMarker<object> = B,
+> = WithRemovedRequiredProperties<B, Extract<S, RequiredKeys<DataPropertiesOnly<TargetOfMarker<KeysFrom>>>>>;
 
 type ClassBuilderBaseFromFactoryReturn<R> = R extends (infer B) & InternalClassBrand<unknown> ? B : R;
 
@@ -922,6 +960,7 @@ export class CeriosClassBuilder<T extends object> {
 	 * build from the builder you had before the removal instead.
 	 *
 	 * @template K - The required property key to remove
+	 * @template Self - The receiver (inferred); keeps markers from earlier removals in the chain
 	 * @param key - The property key to remove
 	 * @returns A new builder instance without the specified property
 	 *

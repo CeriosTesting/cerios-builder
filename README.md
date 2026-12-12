@@ -130,14 +130,15 @@ class AddressBuilder extends CeriosAutoBuilder<Address>() {
 
 Pick the form by **where the method lives**, then list the **keys it sets** (leave them out when it sets every key):
 
-| Where the method lives                                                                        | Return type                                                                                    |
-| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `static` factory, nothing preset                                                              | `AddressBuilder`                                                                               |
-| `static` factory, some keys preset                                                            | `BuilderWith<AddressBuilder, "country">`                                                       |
-| `static` factory, every key preset                                                            | `BuilderWith<AddressBuilder>`                                                                  |
-| Instance method                                                                               | `BuilderWith<this, "city", AddressBuilder>` (several keys: `"city" \| "street"`)               |
-| Shared method in a [base-builder function](#sharing-custom-methods-the-base-builder-function) | `BuilderWith<this, "tags">`, the only place without the class, since there is no class to name |
-| Class builders                                                                                | the same, with `ClassBuilderWith<>`                                                            |
+| Where the method lives                                                                        | Return type                                                                                                     |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `static` factory, nothing preset                                                              | `AddressBuilder`                                                                                                |
+| `static` factory, some keys preset                                                            | `BuilderWith<AddressBuilder, "country">`                                                                        |
+| `static` factory, every key preset                                                            | `BuilderWith<AddressBuilder>`                                                                                   |
+| Instance method                                                                               | `BuilderWith<this, "city", AddressBuilder>` (several keys: `"city" \| "street"`)                                |
+| Shared method in a [base-builder function](#sharing-custom-methods-the-base-builder-function) | `BuilderWith<this, "tags">`, the only place without the class, since there is no class to name                  |
+| Instance method that removes keys                                                             | `BuilderWithout<this, "name", AddressBuilder>`, see [Removing in a custom method](#removing-in-a-custom-method) |
+| Class builders                                                                                | the same, with `ClassBuilderWith<>` / `ClassBuilderWithout<>`                                                   |
 
 - **Static factories start with the class**: there is no `this` yet, so the chain starts empty.
 - **Instance methods start with `this`**: `this` keeps everything set earlier in the chain. Naming the class there instead would return a plain `AddressBuilder` and discard that, so `build()` would stop compiling.
@@ -222,7 +223,7 @@ class CreatePostRequestBuilder extends BasePostRequestBuilder(CeriosAutoBuilder<
 }
 ```
 
-Inside the function, `this` exposes a setter for every property of the base type plus the brand-free part of the build/state API: `buildPartial()`, `buildUnsafe()`, `buildWithoutCompileTimeValidation()`, `clone()`, and `addValidator()` — so shared methods can fork, validate, and build. (The compile-gated variants like `build()` need the derived builder's brand and stay derived-only.) Each derived builder keeps its own full API: all setters, per-builder required fields, and the static `from()`. Setter calls in shared methods brand the build gate like any other setter, so `create().addTag("x")` counts toward compile-time validation — and if your lint requires explicit return types, `BuilderWith<this, "tags">` (or `ClassBuilderWith<>`) works on shared methods as in [Custom Methods](#-custom-methods). This is the one place to leave the builder class off: inside a base-builder function there is no concrete builder class to name, so the keys don't autocomplete here. The `BuilderExtension<TBuilder, TShared>` return type is what keeps the derived setters and statics visible on the result — don't leave it off.
+Inside the function, `this` exposes a setter for every property of the base type plus the brand-free part of the build/state API: `buildPartial()`, `buildUnsafe()`, `buildWithoutCompileTimeValidation()`, `clone()`, `addValidator()`, `removeRequiredProperty()`, and `clearOptionalProperties()` — so shared methods can fork, validate, remove, and build. (The compile-gated variants like `build()` need the derived builder's brand and stay derived-only. `removeOptionalProperty()` stays derived-only too: a derived type may make an optional base property required, and its builder then no longer accepts that key there.) Each derived builder keeps its own full API: all setters, per-builder required fields, and the static `from()`. Setter calls in shared methods brand the build gate like any other setter, so `create().addTag("x")` counts toward compile-time validation — and if your lint requires explicit return types, `BuilderWith<this, "tags">` (or `ClassBuilderWith<>`) works on shared methods as in [Custom Methods](#-custom-methods). This is the one place to leave the builder class off: inside a base-builder function there is no concrete builder class to name, so the keys don't autocomplete here. The `BuilderExtension<TBuilder, TShared>` return type is what keeps the derived setters and statics visible on the result — don't leave it off.
 
 For class hierarchies the shape is identical; the base class may be abstract, because it is only used as a type:
 
@@ -574,6 +575,30 @@ Everything is copy-on-write: each call returns a new builder, and builders never
 
 After `removeRequiredProperty`, the compile-time-checked variants (`build()`, `buildFrozen()`, …) no longer compile on that builder — their error lists the removed property. Use `buildUnsafe()` or `buildPartial()` to get the incomplete object. Setting the property again on that same builder does not lift this (the compile-time tracking cannot forget a removal); since builders are immutable, build from the builder you had before the removal instead.
 
+### Removing in a custom method
+
+To wrap a removal in a custom method with an explicit return type, use `BuilderWithout<>` (`ClassBuilderWithout<>` for class builders), the counterpart of [`BuilderWith<>`](#return-types). It takes the same arguments: `this`, the **keys the method removes**, and the builder class for autocomplete:
+
+```typescript
+class UserBuilder extends CeriosAutoBuilder<User>() {
+	withoutName(): BuilderWithout<this, "name", UserBuilder> {
+		return this.removeRequiredProperty("name");
+	}
+
+	withoutNameAndAge(): BuilderWithout<this, "name" | "age", UserBuilder> {
+		return this.removeOptionalProperty("age").removeRequiredProperty("name");
+	}
+}
+
+UserBuilder.from(validUser).withoutName().buildUnsafe(); // build() would not compile: name was removed
+```
+
+List required and optional keys alike. A removed required key keeps `build()` unavailable, exactly like `removeRequiredProperty`. A removed optional key changes nothing at the type level, exactly like `removeOptionalProperty`.
+
+A method that chains several required removals, `this.removeRequiredProperty("id").removeRequiredProperty("name")`, matches `BuilderWithout<this, "id" | "name", UserBuilder>`, and the build error on its result names both. Annotate such a method: without the annotation, the inferred type inside the class body keeps only the last removal, so `build()` stays blocked but its error names only `name`.
+
+In a [base-builder function](#sharing-custom-methods-the-base-builder-function), leave the class off, as with `BuilderWith`: `BuilderWithout<this, "postId">` around `this.removeRequiredProperty("postId")`. The removal counts against every derived builder's build gate. `removeOptionalProperty()` is not available there (see the base-builder function section).
+
 ## 🧪 Testing Integration
 
 Auto builders shine for test fixtures — defaults in factories, variation in the test:
@@ -656,6 +681,7 @@ To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAut
 ### Helper types
 
 - `BuilderWith<B, S, KeysFrom>` / `ClassBuilderWith<B, S, KeysFrom>` — explicit return types for factories and custom methods; `B` is the builder returned (`this` in instance methods); `S` is the union of keys set, omit for "fully buildable"; `KeysFrom` is the builder class the keys are checked against and suggested from (defaults to `B`, pass the class when `B` is `this`).
+- `BuilderWithout<B, S, KeysFrom>` / `ClassBuilderWithout<B, S, KeysFrom>` — explicit return types for custom methods that remove properties; same arguments as `BuilderWith`, with `S` the union of keys removed (required). See [Removing in a custom method](#removing-in-a-custom-method).
 - `MissingRequiredProperties<K>` — the type the build error names when the required properties `K` are not set.
 - `RequiredPropertiesNotSet<Keys, Self, RequiredBrand>` — the type the build error names when `build()` is called on `this` inside a builder's own method; see [Understanding Error Messages](#-understanding-error-messages).
 - `RemovedRequiredProperties<K>` — the marker `removeRequiredProperty` adds; it keeps the compile-time-checked build variants unavailable.

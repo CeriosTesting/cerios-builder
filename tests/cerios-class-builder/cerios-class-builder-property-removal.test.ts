@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { CeriosClassBuilder, ClassBuilderStep, ClassConstructor } from "../../src/cerios-class-builder";
+import {
+	CeriosClassBuilder,
+	ClassBuilderStep,
+	ClassBuilderWithout,
+	ClassConstructor,
+} from "../../src/cerios-class-builder";
 
 class Person {
 	name!: string;
@@ -314,5 +319,43 @@ describe("CeriosClassBuilder - Property Removal", () => {
 			expect(person.age).toBe(30);
 			expect(person.email).toBeUndefined();
 		});
+	});
+});
+
+describe("CeriosClassBuilder - ClassBuilderWithout", () => {
+	class RemovalBuilder extends PersonBuilder {
+		withoutName(): ClassBuilderWithout<this, "name", RemovalBuilder> {
+			return this.removeRequiredProperty("name");
+		}
+
+		withoutEmail(): ClassBuilderWithout<this, "email", RemovalBuilder> {
+			return this.removeOptionalProperty("email");
+		}
+
+		withoutNameAndAge(): ClassBuilderWithout<this, "name" | "age", RemovalBuilder> {
+			return this.removeRequiredProperty("name").removeRequiredProperty("age");
+		}
+	}
+
+	const valid = new RemovalBuilder().setProperty("name", "John").setProperty("age", 30).setProperty("email", "j@x.io");
+
+	it("annotates a method that removes a required data property", () => {
+		const without = valid.withoutName();
+
+		// @ts-expect-error - name was removed
+		expect(() => without.build()).toThrow("Missing required fields: name");
+		expect(without.buildUnsafe().name).toBeUndefined();
+	});
+
+	it("keeps build() available when only an optional data property is removed", () => {
+		expect(valid.withoutEmail().build().email).toBeUndefined();
+	});
+
+	it("keeps every removal of a chain inside a method", () => {
+		const without = valid.withoutNameAndAge();
+
+		// @ts-expect-error - name and age were removed
+		expect(() => without.build()).toThrow("Missing required fields");
+		expect(without.buildUnsafe().age).toBeUndefined();
 	});
 });

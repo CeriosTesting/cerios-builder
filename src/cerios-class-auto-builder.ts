@@ -1,5 +1,6 @@
 // oxlint-disable typescript/no-deprecated -- the runtime class extends the deprecated CeriosClassBuilder until its removal
 import {
+	BaseViewRemovalApi,
 	BuilderInit,
 	CommonAutoBuilderApi,
 	DirectSetterKey,
@@ -121,12 +122,14 @@ export type ClassAutoBuilderConstructor<T extends object> = (abstract new (
  *   property to required. A shared method that sets such a strengthened property brands
  *   it as the *base* class's optional flavor, which does not count toward the derived
  *   build gate - set strengthened properties through the derived builder's own setter.
- * - Of the build/state API only the brand-free members whose types are covariant in TBase
- *   are visible: `buildPartial`, `buildUnsafe`, `buildWithoutCompileTimeValidation`, and
- *   `clone`/`addValidator` (in the same generic-`Self` shape the setters use, so they keep
- *   returning the concrete builder type). The validated build variants gate on a brand the
- *   base view cannot know, and members like `setRequiredFields` take types contravariant in
- *   TBase; either would reject every derived builder.
+ * - Of the build/state API only the members every derived builder can satisfy are visible:
+ *   `buildPartial`, `buildUnsafe`, `buildWithoutCompileTimeValidation`, and `clone`,
+ *   `addValidator`, `removeRequiredProperty`, `clearOptionalProperties` (in the same
+ *   generic-`Self` shape the setters use, so they keep returning the concrete builder type).
+ *   The validated build variants gate on a brand the base view cannot know, and members like
+ *   `setRequiredFields` take types contravariant in TBase; either would reject every derived
+ *   builder. `removeOptionalProperty` is left out too: a derived class that strengthens an
+ *   optional base property to required no longer accepts that key there.
  *
  * @example
  * ```typescript
@@ -152,7 +155,8 @@ export type ClassAutoBuilderBase<TBase extends object> = abstract new (
 	...args: any[]
 ) => ClassSetterMaps<TBase, { [K in keyof TBase]-?: NonNullable<TBase[K]> }> &
 	BuilderTargetMarker<TBase> &
-	Pick<ClassAutoBuilderApi<TBase>, "buildPartial" | "buildUnsafe" | "buildWithoutCompileTimeValidation"> & {
+	Pick<ClassAutoBuilderApi<TBase>, "buildPartial" | "buildUnsafe" | "buildWithoutCompileTimeValidation"> &
+	BaseViewRemovalApi<DataPropertiesOnly<TBase>> & {
 		/** Creates an independent copy of the builder with deep-cloned state. */
 		clone<Self>(this: Self): Self;
 		/** Adds a custom validator that runs during build. */

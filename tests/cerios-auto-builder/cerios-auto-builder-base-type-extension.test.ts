@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuilderExtension } from "../../src/auto-builder-core";
 import { AutoBuilderBase, CeriosAutoBuilder } from "../../src/cerios-auto-builder";
-import { BuilderWith } from "../../src/cerios-builder";
+import { BuilderWith, BuilderWithout } from "../../src/cerios-builder";
 
 type BasePostRequest = {
 	postId: string;
@@ -75,6 +75,17 @@ function BasePostRequestBuilder<TBuilder extends AutoBuilderBase<BasePostRequest
 
 		submit(): BasePostRequest {
 			return this.buildWithoutCompileTimeValidation();
+		}
+
+		// removeRequiredProperty() and clearOptionalProperties() are on the base view too.
+		// removeOptionalProperty() is not: CreatePostRequest strengthens the base-optional title
+		// to required, so its builder would no longer accept "title" there.
+		withoutPostId(): BuilderWithout<this, "postId"> {
+			return this.removeRequiredProperty("postId");
+		}
+
+		requiredOnly(): this {
+			return this.clearOptionalProperties();
 		}
 	}
 	return PostRequestBuilder as BuilderExtension<TBuilder, PostRequestBuilder>;
@@ -249,6 +260,24 @@ describe("CeriosAutoBuilder - base type extension", () => {
 
 		const complete = CreatePostRequestBuilder.create().postId("p").title("t").content("c").authorId("a");
 		expect(complete.submit()).toEqual({ postId: "p", title: "t", content: "c", authorId: "a" });
+	});
+
+	it("removeRequiredProperty() through a shared method blocks the derived build gate", () => {
+		const complete = CreatePostRequestBuilder.create().postId("p").title("t").content("c").authorId("a");
+		const withoutPostId = complete.withoutPostId();
+
+		// @ts-expect-error - postId was removed by the shared method
+		expect(() => withoutPostId.build()).toThrow("Missing required fields: postId");
+		// The result is still the concrete builder, with derived-only setters.
+		expect(withoutPostId.authorId("b").buildUnsafe()).toEqual({ title: "t", content: "c", authorId: "b" });
+		expect(complete.build().postId).toBe("p");
+	});
+
+	it("clearOptionalProperties() through a shared method keeps the concrete builder type", () => {
+		const request = PatchPostRequestBuilder.create().postId("p").patchReason("r").title("t").addTag("x").requiredOnly();
+
+		expect(request.buildPartial()).toEqual({ postId: "p", patchReason: "r" });
+		expect(request.notifySubscribers(true).build()).toEqual({ postId: "p", patchReason: "r", notifySubscribers: true });
 	});
 
 	it("keeps the static from() available through the base-builder function", () => {

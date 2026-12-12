@@ -110,6 +110,15 @@ describe("public export surface", () => {
 		>();
 	});
 
+	it("exports the return types for custom methods that remove properties", () => {
+		expectTypeOf<api.BuilderWithout<UserBuilder, "name">>().toEqualTypeOf<
+			UserBuilder & api.RemovedRequiredProperties<"name">
+		>();
+		expectTypeOf<api.ClassBuilderWithout<PersonBuilder, "name">>().toEqualTypeOf<
+			PersonBuilder & api.RemovedRequiredProperties<"name">
+		>();
+	});
+
 	it("exports the type every generated setter returns", () => {
 		// It is what hovers and the too-early build() error name, so consumers' declaration
 		// emit must be able to reference it.

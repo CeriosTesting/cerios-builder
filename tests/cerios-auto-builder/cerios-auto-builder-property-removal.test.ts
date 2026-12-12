@@ -2,8 +2,8 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuildableThis } from "../../src/auto-builder-core";
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
-import { InternalBuilderBrand } from "../../src/cerios-builder";
-import { MissingRequiredProperties } from "../../src/types";
+import { BuilderWith, BuilderWithout, InternalBuilderBrand } from "../../src/cerios-builder";
+import { MissingRequiredProperties, RemovedRequiredProperties, RequiredKeys } from "../../src/types";
 
 type Person = {
 	name: string;
@@ -136,6 +136,124 @@ describe("CeriosAutoBuilder - removeRequiredProperty", () => {
 		// @ts-expect-error - clone() carries the removal
 		expect(() => builder.build()).toThrow("Missing required fields: name");
 		expect(() => builder.buildWithoutCompileTimeValidation()).toThrow("Missing required fields: name");
+	});
+});
+
+describe("CeriosAutoBuilder - BuilderWithout", () => {
+	type BuildThis<B> = BuildableThis<B, InternalBuilderBrand<Person>>;
+
+	class RemovalBuilder extends CeriosAutoBuilder<Person>() {
+		static create(): RemovalBuilder {
+			return new RemovalBuilder({});
+		}
+
+		static createValid(): BuilderWith<RemovalBuilder> {
+			return RemovalBuilder.create().name("John").age(30).email("j@x.io").phone("555").address({
+				street: "Main St",
+				city: "Springfield",
+			});
+		}
+
+		withoutName(): BuilderWithout<this, "name", RemovalBuilder> {
+			return this.removeRequiredProperty("name");
+		}
+
+		withoutNameAndAge(): BuilderWithout<this, "name" | "age", RemovalBuilder> {
+			// Chained inside the class body, where the chain is typed with only the last removal;
+			// the annotation still accepts it and lists both keys to callers.
+			return this.removeRequiredProperty("name").removeRequiredProperty("age");
+		}
+
+		withoutEmail(): BuilderWithout<this, "email", RemovalBuilder> {
+			return this.removeOptionalProperty("email");
+		}
+
+		withoutNameAndEmail(): BuilderWithout<this, "name" | "email", RemovalBuilder> {
+			return this.removeOptionalProperty("email").removeRequiredProperty("name");
+		}
+
+		// @ts-expect-error - "nickname" is not a property of Person
+		withoutNickname(): BuilderWithout<this, "nickname", RemovalBuilder> {
+			return this;
+		}
+	}
+
+	const valid = RemovalBuilder.createValid();
+
+	it("describes exactly what removeRequiredProperty returns", () => {
+		expectTypeOf<BuilderWithout<RemovalBuilder, "name">>().toEqualTypeOf<
+			RemovalBuilder & RemovedRequiredProperties<"name">
+		>();
+		expectTypeOf(valid.withoutName()).toEqualTypeOf(valid.removeRequiredProperty("name"));
+	});
+
+	it("blocks the checked build variants for a removed required key", () => {
+		const without = valid.withoutName();
+
+		expectTypeOf<BuildThis<typeof without>>().toEqualTypeOf<MissingRequiredProperties<"name">>();
+		// @ts-expect-error - name was removed
+		without.build();
+		expect(without.buildUnsafe()).not.toHaveProperty("name");
+	});
+
+	it("lists every removed required key", () => {
+		const without = valid.withoutNameAndAge();
+
+		expectTypeOf<BuildThis<typeof without>>().toEqualTypeOf<MissingRequiredProperties<"name" | "age">>();
+		expect(without.buildPartial()).not.toHaveProperty("name");
+		expect(without.buildPartial()).not.toHaveProperty("age");
+	});
+
+	it("keeps an explicit key type argument working on removeRequiredProperty", () => {
+		const without = valid.removeRequiredProperty<"name">("name");
+
+		expectTypeOf(without).toEqualTypeOf<typeof valid & RemovedRequiredProperties<"name">>();
+		expectTypeOf<BuildThis<typeof without>>().toEqualTypeOf<MissingRequiredProperties<"name">>();
+	});
+
+	it("keeps build() available when only optional keys are removed", () => {
+		const built = valid.withoutEmail().build();
+
+		expectTypeOf(valid.withoutEmail()).toEqualTypeOf<typeof valid>();
+		expect(built.email).toBeUndefined();
+	});
+
+	it("lists only the required keys of a mixed removal", () => {
+		const without = valid.withoutNameAndEmail();
+
+		expectTypeOf<BuildThis<typeof without>>().toEqualTypeOf<MissingRequiredProperties<"name">>();
+		expect(without.buildPartial()).toEqual({
+			age: 30,
+			phone: "555",
+			address: { street: "Main St", city: "Springfield" },
+		});
+	});
+
+	it("keeps what was set earlier in the chain", () => {
+		const reAdded = RemovalBuilder.create().name("John").age(30).withoutEmail();
+
+		expect(reAdded.build()).toEqual({ name: "John", age: 30 });
+		// @ts-expect-error - age is still missing; `this` keeps the chain's brand, nothing more
+		RemovalBuilder.create().name("John").withoutEmail().build();
+	});
+
+	it("leaves the removal method signatures unchanged, so existing overrides keep compiling", () => {
+		// Overrides written against the 1.8.0 signatures. If these stop compiling, the change
+		// breaks consumers who override the removal methods.
+		class OverridingBuilder extends CeriosAutoBuilder<Person>() {
+			override removeRequiredProperty<K extends RequiredKeys<Person>>(key: K): this & RemovedRequiredProperties<K> {
+				return super.removeRequiredProperty(key);
+			}
+
+			override clearOptionalProperties(): this {
+				return super.clearOptionalProperties();
+			}
+		}
+
+		const builder = new OverridingBuilder({ name: "John", age: 30, email: "j@x.io" });
+
+		expect(builder.removeRequiredProperty("name").buildPartial()).toEqual({ age: 30, email: "j@x.io" });
+		expect(builder.clearOptionalProperties().buildPartial()).toEqual({});
 	});
 });
 

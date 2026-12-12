@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuilderExtension } from "../../src/auto-builder-core";
 import { CeriosClassAutoBuilder, ClassAutoBuilderBase } from "../../src/cerios-class-auto-builder";
-import { ClassBuilderWith } from "../../src/cerios-class-builder";
+import { ClassBuilderWith, ClassBuilderWithout } from "../../src/cerios-class-builder";
 
 abstract class BaseEntity {
 	id!: string;
@@ -69,6 +69,15 @@ function BaseEntityBuilder<TBuilder extends ClassAutoBuilderBase<BaseEntity>>(Bu
 
 		submit(): BaseEntity {
 			return this.buildWithoutCompileTimeValidation();
+		}
+
+		// removeRequiredProperty() and clearOptionalProperties() are on the base view too.
+		withoutId(): ClassBuilderWithout<this, "id"> {
+			return this.removeRequiredProperty("id");
+		}
+
+		requiredOnly(): this {
+			return this.clearOptionalProperties();
 		}
 	}
 	return EntityBuilder as BuilderExtension<TBuilder, EntityBuilder>;
@@ -205,6 +214,24 @@ describe("CeriosClassAutoBuilder - base class extension", () => {
 
 		const submitted = OrderBuilder.create().sequentialId(9).total(90).submit();
 		expect(submitted).toBeInstanceOf(Order);
+	});
+
+	it("removeRequiredProperty() through a shared method blocks the derived build gate", () => {
+		const complete = OrderBuilder.create().sequentialId(10).total(100);
+		const withoutId = complete.withoutId();
+
+		// @ts-expect-error - id was removed by the shared method
+		expect(() => withoutId.build()).toThrow("Missing required fields: id");
+		// The result is still the concrete builder, with derived-only setters.
+		expect(withoutId.reference("r").buildUnsafe().id).toBeUndefined();
+		expect(complete.build().id).toBe("entity-10");
+	});
+
+	it("clearOptionalProperties() through a shared method keeps the concrete builder type", () => {
+		const order = OrderBuilder.create().sequentialId(11).total(110).reference("ref").createdOn(2026).requiredOnly();
+
+		expect(order.buildPartial()).toEqual({ id: "entity-11", total: 110 });
+		expect(order.total(111).build()).toBeInstanceOf(Order);
 	});
 
 	it("keeps the static from() available through the base-builder function", () => {

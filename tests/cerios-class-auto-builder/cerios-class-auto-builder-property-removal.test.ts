@@ -2,8 +2,13 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuildableThis } from "../../src/auto-builder-core";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import { InternalClassBrand, WritableDataProperties } from "../../src/cerios-class-builder";
-import { MissingRequiredProperties } from "../../src/types";
+import {
+	ClassBuilderWith,
+	ClassBuilderWithout,
+	InternalClassBrand,
+	WritableDataProperties,
+} from "../../src/cerios-class-builder";
+import { MissingRequiredProperties, RemovedRequiredProperties } from "../../src/types";
 
 class Person {
 	name!: string;
@@ -106,6 +111,98 @@ describe("CeriosClassAutoBuilder - removeRequiredProperty", () => {
 		const builder = complete.setRequiredFields(["name", "age"]).removeRequiredProperty("name");
 
 		expect(() => builder.buildWithoutCompileTimeValidation()).toThrow("Missing required fields: name");
+	});
+});
+
+describe("CeriosClassAutoBuilder - ClassBuilderWithout", () => {
+	type BuildThis<B> = BuildableThis<B, InternalClassBrand<WritableDataProperties<Person>>>;
+
+	class RemovalBuilder extends CeriosClassAutoBuilder(Person) {
+		static create(): RemovalBuilder {
+			return new RemovalBuilder();
+		}
+
+		static createValid(): ClassBuilderWith<RemovalBuilder> {
+			return RemovalBuilder.create().name("John").age(30).email("j@x.io").phone("555").address({
+				street: "Main St",
+				city: "Springfield",
+			});
+		}
+
+		withoutName(): ClassBuilderWithout<this, "name", RemovalBuilder> {
+			return this.removeRequiredProperty("name");
+		}
+
+		withoutNameAndAge(): ClassBuilderWithout<this, "name" | "age", RemovalBuilder> {
+			// Chained inside the class body, where the chain is typed with only the last removal;
+			// the annotation still accepts it and lists both keys to callers.
+			return this.removeRequiredProperty("name").removeRequiredProperty("age");
+		}
+
+		withoutEmail(): ClassBuilderWithout<this, "email", RemovalBuilder> {
+			return this.removeOptionalProperty("email");
+		}
+
+		withoutNameAndEmail(): ClassBuilderWithout<this, "name" | "email", RemovalBuilder> {
+			return this.removeOptionalProperty("email").removeRequiredProperty("name");
+		}
+
+		// @ts-expect-error - "nickname" is not a property of Person
+		withoutNickname(): ClassBuilderWithout<this, "nickname", RemovalBuilder> {
+			return this;
+		}
+	}
+
+	const valid = RemovalBuilder.createValid();
+
+	it("describes exactly what removeRequiredProperty returns", () => {
+		expectTypeOf<ClassBuilderWithout<RemovalBuilder, "name">>().toEqualTypeOf<
+			RemovalBuilder & RemovedRequiredProperties<"name">
+		>();
+		expectTypeOf(valid.withoutName()).toEqualTypeOf(valid.removeRequiredProperty("name"));
+	});
+
+	it("blocks the checked build variants for a removed required data property", () => {
+		const without = valid.withoutName();
+
+		expectTypeOf<BuildThis<typeof without>>().toEqualTypeOf<MissingRequiredProperties<"name">>();
+		// @ts-expect-error - name was removed
+		without.build();
+		expect(without.buildUnsafe()).toBeInstanceOf(Person);
+		expect(without.buildUnsafe().name).toBeUndefined();
+	});
+
+	it("lists every removed required data property", () => {
+		const without = valid.withoutNameAndAge();
+
+		expectTypeOf<BuildThis<typeof without>>().toEqualTypeOf<MissingRequiredProperties<"name" | "age">>();
+		expect(without.buildPartial()).toEqual({
+			email: "j@x.io",
+			phone: "555",
+			address: { street: "Main St", city: "Springfield" },
+		});
+	});
+
+	it("keeps an explicit key type argument working on removeRequiredProperty", () => {
+		const without = valid.removeRequiredProperty<"name">("name");
+
+		expectTypeOf(without).toEqualTypeOf<typeof valid & RemovedRequiredProperties<"name">>();
+	});
+
+	it("keeps build() available when only optional data properties are removed", () => {
+		expectTypeOf(valid.withoutEmail()).toEqualTypeOf<typeof valid>();
+		expect(valid.withoutEmail().build().email).toBeUndefined();
+	});
+
+	it("lists only the required data properties of a mixed removal", () => {
+		const without = valid.withoutNameAndEmail();
+
+		expectTypeOf<BuildThis<typeof without>>().toEqualTypeOf<MissingRequiredProperties<"name">>();
+		expect(without.buildPartial()).toEqual({
+			age: 30,
+			phone: "555",
+			address: { street: "Main St", city: "Springfield" },
+		});
 	});
 });
 
