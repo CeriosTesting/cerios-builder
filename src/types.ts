@@ -271,13 +271,16 @@ export type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never
 
 /**
  * Recursively makes all properties readonly for deep immutability.
- * Handles arrays, objects, and primitive types.
+ * Handles arrays, objects, and primitive types. Functions are kept as they are.
  *
  * @template T - The type to make deeply readonly
  */
+// The function test uses `never[]` parameters: every function is assignable to that, whatever
+// its parameters. With `unknown[]` only parameterless functions matched, and the rest fell
+// through to the object branch and lost their call signature.
 export type DeepReadonly<T> = T extends (infer R)[]
 	? DeepReadonlyArray<R>
-	: T extends (...args: unknown[]) => unknown
+	: T extends (...args: never[]) => unknown
 		? T
 		: T extends object
 			? DeepReadonlyObject<T>
