@@ -7,6 +7,7 @@ import {
 	deepEquals,
 	deepHarden,
 	findMissingRequiredFields,
+	ownEnumerableKeys,
 	pickRequiredRoots,
 	toRequiredPaths,
 } from "./auto-builder-core";
@@ -143,9 +144,9 @@ function constructRecordingReads<T extends object>(
 	data: Partial<T>,
 ): { instance: T; readKeys: ReadonlySet<PropertyKey> } {
 	const readKeys = new Set<PropertyKey>();
-	const tracked: Array<{ key: string; getter: () => unknown; current: () => unknown }> = [];
+	const tracked: Array<{ key: string | symbol; getter: () => unknown; current: () => unknown }> = [];
 
-	for (const key of Object.keys(data)) {
+	for (const key of ownEnumerableKeys(data)) {
 		const descriptor = Object.getOwnPropertyDescriptor(data, key);
 		if (!descriptor || !("value" in descriptor) || !descriptor.configurable) {
 			// Cannot be observed, so assume the constructor read it: that leaves the decision
@@ -773,7 +774,11 @@ export class CeriosClassBuilder<T extends object> {
 		// here as well keeps [[Set]] from ever reaching a get-only accessor (which throws a
 		// bare TypeError) should a future write path miss the guard.
 		const getterOnly = getterOnlyKeys(ctor);
-		const dataKeys = Object.keys(data).filter((key) => !getterOnly.has(key)) as (keyof T)[];
+		// Symbol keys included, so a symbol-keyed value in the builder state reaches the
+		// instance even when the constructor does not take the data over itself.
+		const dataKeys = ownEnumerableKeys(data).filter(
+			(key) => typeof key !== "string" || !getterOnly.has(key),
+		) as (keyof T)[];
 		for (const key of dataKeys) {
 			if (shouldAssign(ctor, instance, data, key, readKeys.has(key))) {
 				(instance as Partial<T>)[key] = data[key];

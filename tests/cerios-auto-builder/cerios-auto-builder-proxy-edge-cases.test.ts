@@ -64,7 +64,7 @@ describe("CeriosAutoBuilder - proxy edge cases", () => {
 		expect(Reflect.get(builder, Symbol.asyncIterator)).toBeUndefined();
 	});
 
-	it("should leave symbol-keyed target properties entirely outside the builder's model", () => {
+	it("should generate no setter for a symbol-keyed property, and carry a seeded one through", () => {
 		const kind = Symbol("kind");
 		type Tagged = { id: string; [kind]?: string };
 
@@ -80,11 +80,11 @@ describe("CeriosAutoBuilder - proxy edge cases", () => {
 		expect(Reflect.get(builder, kind)).toBeUndefined();
 		expect(builder.build()[kind]).toBeUndefined();
 
-		// A symbol-keyed value in the seed data does not survive either: state snapshots
-		// deep-clone via string keys. Symbol-keyed properties cannot be built.
+		// A symbol-keyed value in the seed data is carried through to the built object. It
+		// used to be dropped, because state snapshots deep-cloned via string keys only.
 		const seeded = new TaggedBuilder({ id: "2", [kind]: "x" }).buildUnsafe();
 		expect(seeded.id).toBe("2");
-		expect(seeded[kind]).toBeUndefined();
+		expect(seeded[kind]).toBe("x");
 	});
 
 	it("should expose real methods to the in operator", () => {

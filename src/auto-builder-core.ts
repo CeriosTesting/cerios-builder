@@ -242,22 +242,46 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
  * @internal
  */
 function cloneObject(obj: object, seen: WeakMap<object, unknown>): object {
-	const cloned = Object.create(Object.getPrototypeOf(obj) as object | null) as Record<string, unknown>;
+	const cloned = Object.create(Object.getPrototypeOf(obj) as object | null) as Record<PropertyKey, unknown>;
 	seen.set(obj, cloned);
 	// An Error keeps `message`, `stack` and `cause` as non-enumerable own properties, so
-	// the enumerable-only walk below would return an Error with an empty message.
-	const keys = obj instanceof Error ? Object.getOwnPropertyNames(obj) : Object.keys(obj);
+	// the enumerable-only walk would return an Error with an empty message.
+	const keys =
+		obj instanceof Error
+			? Reflect.ownKeys(obj).filter((key) => typeof key === "string" || isEnumerableKey(obj, key))
+			: ownEnumerableKeys(obj);
 	for (const key of keys) {
 		// defineProperty, not assignment: an own key literally named `__proto__` (which
 		// JSON.parse produces) would otherwise hit Object.prototype's setter and vanish.
 		Object.defineProperty(cloned, key, {
-			value: deepClone((obj as Record<string, unknown>)[key], seen),
+			value: deepClone((obj as Record<PropertyKey, unknown>)[key], seen),
 			writable: true,
-			enumerable: Object.prototype.propertyIsEnumerable.call(obj, key),
+			enumerable: isEnumerableKey(obj, key),
 			configurable: true,
 		});
 	}
 	return cloned;
+}
+
+/**
+ * Whether the object's own property under this key is enumerable.
+ * @internal
+ */
+function isEnumerableKey(obj: object, key: PropertyKey): boolean {
+	return Object.prototype.propertyIsEnumerable.call(obj, key);
+}
+
+/**
+ * The object's own enumerable keys, string and symbol alike - the keys object spread and
+ * `Object.assign` copy.
+ *
+ * `Object.keys` leaves symbols out, which is why a symbol-keyed value used to be dropped by
+ * every copy the builders make: seed data, `from()`, `clone()` and each build.
+ *
+ * @internal
+ */
+export function ownEnumerableKeys(obj: object): Array<string | symbol> {
+	return Reflect.ownKeys(obj).filter((key) => isEnumerableKey(obj, key));
 }
 
 /**
@@ -382,16 +406,16 @@ export function deepEquals(a: unknown, b: unknown, seen: WeakMap<object, unknown
 		return builtIn;
 	}
 
-	const keys = Object.keys(a);
-	if (keys.length !== Object.keys(b).length) {
+	const keys = ownEnumerableKeys(a);
+	if (keys.length !== ownEnumerableKeys(b).length) {
 		return false;
 	}
-	// `hasOwnProperty`, not just a value comparison: `{ a: undefined }` and `{ b: undefined }`
-	// have equal key counts and both read back `undefined` for either key.
+	// An own-and-enumerable check, not just a value comparison: `{ a: undefined }` and
+	// `{ b: undefined }` have equal key counts and both read back `undefined` for either key.
 	return keys.every(
 		(key) =>
-			Object.prototype.hasOwnProperty.call(b, key) &&
-			deepEquals((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], seen),
+			isEnumerableKey(b, key) &&
+			deepEquals((a as Record<PropertyKey, unknown>)[key], (b as Record<PropertyKey, unknown>)[key], seen),
 	);
 }
 
