@@ -575,6 +575,8 @@ const withoutName = UserBuilder.from(existingUser).removeRequiredProperty("name"
 
 Everything is copy-on-write: each call returns a new builder, and builders never share mutable state with each other or with the objects they build.
 
+Values are deep-copied: plain objects, arrays, class instances, `Date`, `RegExp`, `Map`, `Set`, `Error`, `URL`, `URLSearchParams` and binary data (`Buffer`, typed arrays, `DataView`, `ArrayBuffer`). A value that cannot be copied — a `Promise`, `WeakMap`, `WeakSet`, `WeakRef`, `Blob`, `FormData`, `Headers`, `Request`, `Response`, an abort controller or signal, a stream — is passed through as it is, so the builder and the built object share it.
+
 After `removeRequiredProperty`, the compile-time-checked variants (`build()`, `buildFrozen()`, …) no longer compile on that builder — their error lists the removed property. Use `buildUnsafe()` or `buildPartial()` to get the incomplete object. Setting the property again on that same builder does not lift this (the compile-time tracking cannot forget a removal); since builders are immutable, build from the builder you had before the removal instead.
 
 ### Removing in a custom method

@@ -189,6 +189,12 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 		return new RegExp(obj.source, obj.flags) as unknown as V;
 	}
 
+	const builtIn = cloneBuiltIn(obj);
+	if (builtIn !== null) {
+		seen.set(obj, builtIn);
+		return builtIn as unknown as V;
+	}
+
 	if (Array.isArray(obj)) {
 		const cloned: unknown[] = [];
 		seen.set(obj, cloned);
@@ -214,19 +220,113 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 		return cloned as unknown as V;
 	}
 
+	return cloneObject(obj, seen) as V;
+}
+
+/**
+ * The plain-object and class-instance half of `deepClone`: a fresh object with the same
+ * prototype and a deep copy of every own enumerable property.
+ * @internal
+ */
+function cloneObject(obj: object, seen: WeakMap<object, unknown>): object {
 	const cloned = Object.create(Object.getPrototypeOf(obj) as object | null) as Record<string, unknown>;
 	seen.set(obj, cloned);
-	for (const key of Object.keys(obj)) {
+	// An Error keeps `message`, `stack` and `cause` as non-enumerable own properties, so
+	// the enumerable-only walk below would return an Error with an empty message.
+	const keys = obj instanceof Error ? Object.getOwnPropertyNames(obj) : Object.keys(obj);
+	for (const key of keys) {
 		// defineProperty, not assignment: an own key literally named `__proto__` (which
 		// JSON.parse produces) would otherwise hit Object.prototype's setter and vanish.
 		Object.defineProperty(cloned, key, {
 			value: deepClone((obj as Record<string, unknown>)[key], seen),
 			writable: true,
-			enumerable: true,
+			enumerable: Object.prototype.propertyIsEnumerable.call(obj, key),
 			configurable: true,
 		});
 	}
-	return cloned as V;
+	return cloned;
+}
+
+/**
+ * `%TypedArray%.prototype.slice`, shared by every typed array. Called on the value itself it
+ * returns a copy of the same kind with its own buffer - a `Buffer` stays a `Buffer`.
+ * @internal
+ */
+// oxlint-disable-next-line typescript/unbound-method -- only ever invoked through `.call(value)`
+const sliceTypedArray = (Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array).slice;
+
+/**
+ * Global classes whose instances cannot be copied: their state lives in internal slots that
+ * no property walk can reach, and they offer no way to construct an equal copy. Looked up by
+ * name at call time, so a runtime that lacks one (`Blob` outside a browser or modern Node,
+ * `WeakRef` before ES2021) is simply skipped, and no type is required from the consumer's
+ * `lib`.
+ * @internal
+ */
+const UNCOPYABLE_GLOBALS: ReadonlyArray<string> = [
+	"Promise",
+	"WeakMap",
+	"WeakSet",
+	"WeakRef",
+	"SharedArrayBuffer",
+	"Blob",
+	"FormData",
+	"Headers",
+	"Request",
+	"Response",
+	"AbortController",
+	"AbortSignal",
+	"ReadableStream",
+	"WritableStream",
+];
+
+/**
+ * Whether the value is an instance of the global class with that name, when the runtime
+ * has one.
+ * @internal
+ */
+function isInstanceOfGlobal(obj: object, name: string): boolean {
+	const ctor = (globalThis as Record<string, unknown>)[name];
+	return typeof ctor === "function" && obj instanceof ctor;
+}
+
+/**
+ * The built-in half of `deepClone`, for the values a property walk cannot reproduce.
+ *
+ * Walking the keys of one of these onto a fresh object with the right prototype gives
+ * something that passes `instanceof` and throws as soon as it is used
+ * (`TypeError: ... called on incompatible receiver`), because the data never lived in
+ * properties.
+ *
+ * - Binary data (`ArrayBuffer`, `DataView`, every typed array including `Buffer`), `URL` and
+ *   `URLSearchParams` are copied.
+ * - Values that cannot be copied are returned as they are, so the builder and the built
+ *   object share them: see {@link UNCOPYABLE_GLOBALS}.
+ *
+ * @returns The copy (or the value itself when it cannot be copied), or `null` if the value
+ * is not one of these built-ins
+ * @internal
+ */
+function cloneBuiltIn(obj: object): object | null {
+	if (ArrayBuffer.isView(obj)) {
+		if (obj instanceof DataView) {
+			return new DataView(obj.buffer.slice(obj.byteOffset, obj.byteOffset + obj.byteLength));
+		}
+		return sliceTypedArray.call(obj);
+	}
+	if (obj instanceof ArrayBuffer) {
+		return obj.slice(0);
+	}
+	if (isInstanceOfGlobal(obj, "URL")) {
+		return new URL((obj as URL).href);
+	}
+	if (isInstanceOfGlobal(obj, "URLSearchParams")) {
+		return new URLSearchParams((obj as URLSearchParams).toString());
+	}
+	if (UNCOPYABLE_GLOBALS.some((name) => isInstanceOfGlobal(obj, name))) {
+		return obj;
+	}
+	return null;
 }
 
 /**
@@ -325,10 +425,13 @@ function deepEqualsBuiltIn(a: object, b: object, seen: WeakMap<object, unknown>)
  * `RangeError`. Functions are not traversed: walking into a function would freeze its
  * `prototype`, which may be an object the caller does not own.
  *
+ * Typed arrays and `DataView`s are left as they are: JavaScript refuses to freeze or seal a
+ * view that has elements (`TypeError: Cannot freeze array buffer views with elements`).
+ *
  * @internal
  */
 export function deepHarden<V>(obj: V, mode: "freeze" | "seal", seen: WeakSet<object> = new WeakSet()): V {
-	if (obj === null || typeof obj !== "object" || seen.has(obj)) {
+	if (obj === null || typeof obj !== "object" || seen.has(obj) || ArrayBuffer.isView(obj)) {
 		return obj;
 	}
 	seen.add(obj);
