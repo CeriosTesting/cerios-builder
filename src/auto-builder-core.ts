@@ -232,10 +232,10 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 	}
 
 	if (obj instanceof Date) {
-		return new Date(obj.getTime()) as unknown as V;
+		return keepPrototype(new Date(obj.getTime()), obj) as unknown as V;
 	}
 	if (obj instanceof RegExp) {
-		return new RegExp(obj.source, obj.flags) as unknown as V;
+		return keepPrototype(new RegExp(obj.source, obj.flags), obj) as unknown as V;
 	}
 
 	const whole = cloneWithoutWalking(obj);
@@ -245,15 +245,10 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 	}
 
 	if (Array.isArray(obj)) {
-		const cloned: unknown[] = [];
-		seen.set(obj, cloned);
-		for (const item of obj) {
-			cloned.push(deepClone(item, seen));
-		}
-		return cloned as unknown as V;
+		return cloneArray(obj, seen) as unknown as V;
 	}
 	if (obj instanceof Map) {
-		const cloned = new Map<unknown, unknown>();
+		const cloned = keepPrototype(new Map<unknown, unknown>(), obj);
 		seen.set(obj, cloned);
 		for (const [key, value] of obj) {
 			cloned.set(deepClone(key, seen), deepClone(value, seen));
@@ -261,7 +256,7 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 		return cloned as unknown as V;
 	}
 	if (obj instanceof Set) {
-		const cloned = new Set<unknown>();
+		const cloned = keepPrototype(new Set<unknown>(), obj);
 		seen.set(obj, cloned);
 		for (const value of obj) {
 			cloned.add(deepClone(value, seen));
@@ -270,6 +265,45 @@ export function deepClone<V>(obj: V, seen: WeakMap<object, unknown> = new WeakMa
 	}
 
 	return cloneObject(obj, seen) as V;
+}
+
+/**
+ * Gives a freshly made copy the class of the value it copies.
+ *
+ * The built-in branches of `deepClone` start from `[]`, `new Map()`, `new Date(...)` and so
+ * on, which is the plain built-in. A value whose class extends one (`class Stack extends
+ * Array`) would come out without its own methods, while its type still promises them. The
+ * constructor is not called, which is how a class instance is copied as well.
+ *
+ * @internal
+ */
+function keepPrototype<C extends object>(copy: C, source: object): C {
+	const prototype = Object.getPrototypeOf(source) as object | null;
+	if (Object.getPrototypeOf(copy) !== prototype) {
+		Object.setPrototypeOf(copy, prototype);
+	}
+	return copy;
+}
+
+/**
+ * The array half of `deepClone`: same class, same length, a deep copy of every item, and a
+ * hole where the source has one. `for...of` would read each hole as `undefined` and turn it
+ * into an entry of its own.
+ * @internal
+ */
+function cloneArray(obj: unknown[], seen: WeakMap<object, unknown>): unknown[] {
+	const cloned = keepPrototype<unknown[]>([], obj);
+	seen.set(obj, cloned);
+	for (let index = 0; index < obj.length; index++) {
+		if (index in obj) {
+			cloned[index] = deepClone(obj[index], seen);
+		}
+	}
+	// Holes at the end are not reached by the assignments above.
+	if (cloned.length !== obj.length) {
+		cloned.length = obj.length;
+	}
+	return cloned;
 }
 
 /**
@@ -447,10 +481,10 @@ function cloneBuiltIn(obj: object, prototype: object): object | null {
 		return null;
 	}
 	if (isInstanceOfGlobal(obj, "URL")) {
-		return new URL((obj as URL).href);
+		return keepPrototype(new URL((obj as URL).href), obj);
 	}
 	if (isInstanceOfGlobal(obj, "URLSearchParams")) {
-		return new URLSearchParams((obj as URLSearchParams).toString());
+		return keepPrototype(new URLSearchParams((obj as URLSearchParams).toString()), obj);
 	}
 	if (UNCOPYABLE_GLOBALS.some((name) => isInstanceOfGlobal(obj, name))) {
 		return obj;
