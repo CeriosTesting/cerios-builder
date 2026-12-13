@@ -280,3 +280,91 @@ describe("every library error is a CeriosBuilderError with a code", () => {
 		expect(error.cause).toBe(cause);
 	});
 });
+
+describe("a validator that throws", () => {
+	it("is reported as a failed validation, with the thrown error as the cause", () => {
+		const thrown = new TypeError("Cannot read properties of undefined (reading 'includes')");
+		const error = captureError(() =>
+			UserBuilder.create()
+				.id("1")
+				.name("n")
+				.addValidator(function hasEmail() {
+					throw thrown;
+				})
+				.build(),
+		) as CeriosBuilderError;
+
+		expect(error).toBeInstanceOf(CeriosBuilderError);
+		expect(error.code).toBe("VALIDATION_FAILED");
+		expect(error.validationErrors).toEqual([
+			"Validator #0 (hasEmail) threw: Cannot read properties of undefined (reading 'includes')",
+		]);
+		expect(error.message).toBe(
+			"Validation failed: Validator #0 (hasEmail) threw: Cannot read properties of undefined (reading 'includes')",
+		);
+		expect(error.cause).toBe(thrown);
+	});
+
+	it("does not stop the other validators from running", () => {
+		const error = captureError(() =>
+			UserBuilder.create()
+				.id("1")
+				.name("n")
+				.addValidator(() => {
+					throw new Error("first");
+				})
+				.addValidator(() => "second")
+				.addValidator(() => {
+					throw new Error("third");
+				})
+				.build(),
+		) as CeriosBuilderError;
+
+		expect(error.validationErrors).toEqual(["Validator #0 threw: first", "second", "Validator #2 threw: third"]);
+		expect((error.cause as Error).message).toBe("first");
+	});
+
+	it("reports a thrown value that is not an Error", () => {
+		const error = captureError(() =>
+			UserBuilder.create()
+				.id("1")
+				.name("n")
+				.addValidator(() => {
+					// oxlint-disable-next-line no-throw-literal -- a validator may throw anything
+					throw "plain text";
+				})
+				.build(),
+		) as CeriosBuilderError;
+
+		expect(error.validationErrors).toEqual(["Validator #0 threw: plain text"]);
+		expect(error.cause).toBe("plain text");
+	});
+
+	it("is reported the same way from a class builder's validators and instance validators", () => {
+		const onValues = captureError(() =>
+			PersonBuilder.create()
+				.id("1")
+				.name("n")
+				.addValidator(() => {
+					throw new RangeError("values");
+				})
+				.build(),
+		) as CeriosBuilderError;
+		const onInstance = captureError(() =>
+			PersonBuilder.create()
+				.id("1")
+				.name("n")
+				.addInstanceValidator(() => {
+					throw new RangeError("instance");
+				})
+				.build(),
+		) as CeriosBuilderError;
+
+		expect(onValues.code).toBe("VALIDATION_FAILED");
+		expect(onValues.validationErrors).toEqual(["Validator #0 threw: values"]);
+		expect(onValues.cause).toBeInstanceOf(RangeError);
+		expect(onInstance.code).toBe("VALIDATION_FAILED");
+		expect(onInstance.validationErrors).toEqual(["Validator #0 threw: instance"]);
+		expect(onInstance.cause).toBeInstanceOf(RangeError);
+	});
+});

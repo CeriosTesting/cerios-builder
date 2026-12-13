@@ -99,6 +99,8 @@ export interface ValidatorFailures {
 	readonly messages: string[];
 	/** Whether any validator failed by returning `false`, i.e. without an explanation. */
 	readonly anyReturnedFalse: boolean;
+	/** What the first validator that threw, threw; absent when none threw. */
+	readonly firstThrown?: { readonly error: unknown };
 }
 
 /**
@@ -129,12 +131,19 @@ export function throwIfInvalid(
 		);
 	}
 
-	const { messages, anyReturnedFalse } = validation();
+	const { messages, anyReturnedFalse, firstThrown } = validation();
 	if (messages.length > 0) {
 		const tip = anyReturnedFalse
 			? ". Tip: return an error message string instead of false to explain what is wrong."
 			: "";
-		throw new CeriosBuilderError(`Validation failed: ${messages.join("; ")}${tip}`, [], messages);
+		throw new CeriosBuilderError(
+			`Validation failed: ${messages.join("; ")}${tip}`,
+			[],
+			messages,
+			firstThrown === undefined
+				? { code: "VALIDATION_FAILED" }
+				: { code: "VALIDATION_FAILED", cause: firstThrown.error },
+		);
 	}
 }
 
@@ -152,6 +161,9 @@ export function throwIfInvalid(
  *   easily `undefined`, from a function that forgot to return - used to count as a *pass*.
  *   It is now an error, because silently accepting invalid data is the worse outcome.
  *
+ * A validator that throws counts as failing too, named with what it threw, and the other
+ * validators still run. The first error thrown becomes the cause of the build error.
+ *
  * @param validators - The validators to run
  * @param actual - The current builder state to validate
  * @returns One message per failure, in validator order, and whether any returned `false`
@@ -164,6 +176,7 @@ export function runValidatorsAgainst<T>(
 ): ValidatorFailures {
 	const errors: string[] = [];
 	let anyReturnedFalse = false;
+	let firstThrown: { error: unknown } | undefined;
 
 	for (const [index, validator] of validators.entries()) {
 		// Skipped rather than filtered out beforehand, so the number in a failure message
@@ -171,7 +184,14 @@ export function runValidatorsAgainst<T>(
 		if (skip?.(validator)) {
 			continue;
 		}
-		const result = validator(actual);
+		let result: unknown;
+		try {
+			result = validator(actual);
+		} catch (error) {
+			firstThrown ??= { error };
+			errors.push(`${describeValidator(validator, index)} threw: ${describeThrown(error)}`);
+			continue;
+		}
 
 		if (result === true) {
 			continue;
@@ -191,5 +211,16 @@ export function runValidatorsAgainst<T>(
 		);
 	}
 
-	return { messages: errors, anyReturnedFalse };
+	return firstThrown === undefined
+		? { messages: errors, anyReturnedFalse }
+		: { messages: errors, anyReturnedFalse, firstThrown };
+}
+
+/**
+ * The text a thrown value is named by in a validation message: an error's message, or the
+ * value itself.
+ * @internal
+ */
+function describeThrown(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }

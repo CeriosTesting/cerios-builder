@@ -115,20 +115,6 @@ describe("documented limitations", () => {
 		expect(builder.status("open").buildWithoutCompileTimeValidation().status).toBe("open");
 	});
 
-	it("a validator that throws is not wrapped in a CeriosBuilderError", () => {
-		const reading = (values: Partial<Circle>): boolean => (values.radius as number).toFixed(1).length > 0;
-
-		const plain = new CircleBuilder().kind("circle").addValidator(reading);
-		const instance = new PersonBuilder().name("Alice").addValidator((values) => {
-			throw new RangeError(`rejected ${values.name}`);
-		});
-
-		expect(() => plain.buildWithoutCompileTimeValidation()).toThrow(TypeError);
-		expect(() => plain.buildWithoutCompileTimeValidation()).not.toThrow(CeriosBuilderError);
-		expect(() => instance.build()).toThrow(RangeError);
-		expect(() => instance.build()).toThrow("rejected Alice");
-	});
-
 	it("JSON.stringify(builder) shows the builder's fields, not the object being built", () => {
 		const text = JSON.stringify({ shape: new CircleBuilder().kind("circle").radius(2) });
 		const parsed = JSON.parse(text) as { shape: Record<string, unknown> };

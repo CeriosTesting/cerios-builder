@@ -311,11 +311,12 @@ describe("addInstanceValidator", () => {
 		expect(() => builder.buildWithoutCompileTimeValidation()).toThrow("Total must not be negative");
 	});
 
-	it("lets an error thrown by the validator through unchanged, like addValidator()", () => {
+	it("reports an error thrown by the validator as a failed validation, like addValidator()", () => {
 		const builder = OrderBuilder.create().addInstanceValidator(totalIsNotNegative);
 
 		// `lines` is not set, so the `total` getter throws a TypeError inside the validator.
 		expect(() => builder.buildUnsafe()).not.toThrow();
-		expect(() => builder.buildWithoutCompileTimeValidation()).toThrow(TypeError);
+		expect(() => builder.buildWithoutCompileTimeValidation()).toThrow(CeriosBuilderError);
+		expect(() => builder.buildWithoutCompileTimeValidation()).toThrow("Validator #0 (totalIsNotNegative) threw:");
 	});
 });

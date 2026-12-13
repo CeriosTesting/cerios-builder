@@ -332,7 +332,7 @@ const user = UserBuilder.create()
 - Every validator runs; all failure messages are joined into a single error.
 - A validator returning `false` is identified by index and function name (the index counts every validator added to the builder, in order); returning `undefined` (a forgotten `return`) or an empty string is treated as a failure, not a pass.
 - Prefer returning a message string over `false`: the message then says what is wrong instead of only which validator failed.
-- A validator that throws is not caught. The error it throws reaches the caller as it is, not as a `CeriosBuilderError`. The usual cause is reading a property of a value that was never set, so read optional values defensively (`obj.email?.includes("@")`) and return `false` or a message for a failed check.
+- A validator that throws counts as a failed validator. The build throws a `CeriosBuilderError` whose message names the validator and what it threw (`Validator #0 (hasEmail) threw: Cannot read properties of undefined`), with the thrown error as its `cause`, and the other validators still run. The usual cause is reading a property of a value that was never set, so read optional values defensively (`obj.email?.includes("@")`) and return a message for a failed check: the error then says what is wrong.
 
 #### Validating the built instance: `addInstanceValidator()`
 
