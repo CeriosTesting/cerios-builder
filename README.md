@@ -150,7 +150,7 @@ const point = new PointBuilder({ x: 3, y: 4 }).label("origin offset").build();
 
 ### Return types
 
-Leave the return type off and TypeScript infers it, so the brand keeps flowing and `build()` stays fully checked. If your lint requires explicit return types, use `BuilderWith<>` (`ClassBuilderWith<>` for class builders). It takes the **builder** and the **keys the method sets** — the built type is derived from the builder, so you never repeat it:
+Leave the return type off and TypeScript infers it, so the brand keeps flowing and `build()` stays fully checked. If your lint requires explicit return types, use `BuilderWith<>`, for object and class builders alike. It takes the **builder** and the **keys the method sets** — the built type is derived from the builder, so you never repeat it:
 
 ```typescript
 import { BuilderWith, CeriosAutoBuilder } from "@cerios/cerios-builder";
@@ -176,15 +176,15 @@ class AddressBuilder extends CeriosAutoBuilder<Address>() {
 
 Pick the form by **where the method lives**, then list the **keys it sets** (leave them out when it sets every key):
 
-| Where the method lives                                                                        | Return type                                                                                                     |
-| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `static` factory, nothing preset                                                              | `AddressBuilder`                                                                                                |
-| `static` factory, some keys preset                                                            | `BuilderWith<AddressBuilder, "country">`                                                                        |
-| `static` factory, every key preset                                                            | `BuilderWith<AddressBuilder>`                                                                                   |
-| Instance method                                                                               | `BuilderWith<this, "city", AddressBuilder>` (several keys: `"city" \| "street"`)                                |
-| Shared method in a [base-builder function](#sharing-custom-methods-the-base-builder-function) | `BuilderWith<this, "tags">`, the only place without the class, since there is no class to name                  |
-| Instance method that removes keys                                                             | `BuilderWithout<this, "name", AddressBuilder>`, see [Removing in a custom method](#removing-in-a-custom-method) |
-| Class builders                                                                                | the same, with `ClassBuilderWith<>` / `ClassBuilderWithout<>`                                                   |
+| Where the method lives                                                                        | Return type                                                                                                                     |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `static` factory, nothing preset                                                              | `AddressBuilder`                                                                                                                |
+| `static` factory, some keys preset                                                            | `BuilderWith<AddressBuilder, "country">`                                                                                        |
+| `static` factory, every key preset                                                            | `BuilderWith<AddressBuilder>`                                                                                                   |
+| Instance method                                                                               | `BuilderWith<this, "city", AddressBuilder>` (several keys: `"city" \| "street"`)                                                |
+| Shared method in a [base-builder function](#sharing-custom-methods-the-base-builder-function) | `BuilderWith<this, "tags">`, the only place without the class, since there is no class to name                                  |
+| Instance method that removes keys                                                             | `BuilderWithout<this, "name", AddressBuilder>`, see [Removing in a custom method](#removing-in-a-custom-method)                 |
+| Class builders                                                                                | the same types; on a class builder the keys are its data properties, and `BuilderWith<PersonBuilder>` means every data property |
 
 - **Static factories start with the class**: there is no `this` yet, so the chain starts empty.
 - **Instance methods start with `this`**: `this` keeps everything set earlier in the chain. Naming the class there instead would return a plain `AddressBuilder` and discard that, so `build()` would stop compiling.
@@ -305,7 +305,7 @@ class OrderBuilder extends BaseEntityBuilder(CeriosClassAutoBuilder(Order)) {}
 class CustomerBuilder extends BaseEntityBuilder(CeriosClassAutoBuilder(Customer)) {}
 ```
 
-One nuance: when a derived type **strengthens** an optional base property to required (like `title` above), a shared method whose return type is _inferred_ brands the _base_ type's optional flavor, which doesn't count toward the derived build gate. Annotating the shared method with `BuilderWith<this, "title">` (or `ClassBuilderWith<>`) fixes this: `BuilderWith` re-resolves the brand against the concrete builder's own target at the call site, so the same call satisfies the strengthened gate. Prefer the annotation on any shared method that sets a property a derived type might strengthen.
+One nuance: when a derived type **strengthens** an optional base property to required (like `title` above), a shared method whose return type is _inferred_ brands the _base_ type's optional flavor, which doesn't count toward the derived build gate. Annotating the shared method with `BuilderWith<this, "title">` fixes this: `BuilderWith` re-resolves the brand against the concrete builder's own target at the call site, so the same call satisfies the strengthened gate. Prefer the annotation on any shared method that sets a property a derived type might strengthen.
 
 ## ✅ Required Fields and Validators
 
@@ -556,7 +556,7 @@ An auto setter always replaces a **whole root property**. Deep structures are co
 
 ### Nested builders: callback composition
 
-To let callers build a nested object inline, add a method taking a callback typed with `BuilderComposerFromFactory<>` (`ClassBuilderComposerFromFactory<>` for classes). It infers the callback's input **and** its required output from the child factory: the callback gets a builder with the factory's defaults already counted as set, and it will not compile unless it returns a fully-set child builder.
+To let callers build a nested object inline, add a method taking a callback typed with `BuilderComposerFromFactory<>`, for object and class builders alike. It infers the callback's input **and** its required output from the child factory: the callback gets a builder with the factory's defaults already counted as set, and it will not compile unless it returns a fully-set child builder.
 
 ```typescript
 import { BuilderComposerFromFactory, BuilderWith, CeriosAutoBuilder } from "@cerios/cerios-builder";
@@ -737,7 +737,7 @@ The method is used everywhere the builder copies a value: setters, seed data, `f
 
 ### Removing in a custom method
 
-To wrap a removal in a custom method with an explicit return type, use `BuilderWithout<>` (`ClassBuilderWithout<>` for class builders), the counterpart of [`BuilderWith<>`](#return-types). It takes the same arguments: `this`, the **keys the method removes**, and the builder class for autocomplete:
+To wrap a removal in a custom method with an explicit return type, use `BuilderWithout<>`, for object and class builders alike, the counterpart of [`BuilderWith<>`](#return-types). It takes the same arguments: `this`, the **keys the method removes**, and the builder class for autocomplete:
 
 ```typescript
 class UserBuilder extends CeriosAutoBuilder<User>() {
@@ -797,7 +797,7 @@ test("free products skip payment", () => {
 - **A property literally named `<builder member>Prop`** (`buildProp`, `cloneProp`, `thenProp`, …) gets no setter. That name is taken by the `Prop`-suffixed setter of the property `build`, `clone` or `then`, and generating both would be ambiguous. Set it with `setProperty("buildProp", value)`, which counts toward the compile-time check like a setter.
 - **A union type as the target only gets setters for the keys every member has.** For `type Shape = { kind: "circle"; radius: number } | { kind: "square"; side: number }`, the builder has a `kind` setter and nothing else, and `build()` cannot pass the compile-time check (its error mentions a `this` of type `never`). Write one builder per member — `CeriosAutoBuilder<Circle>()` and `CeriosAutoBuilder<Square>()` — and let each `build()` return its own member of the union.
 - **Validators on a class builder receive the collected values, not an instance.** They run before the class is instantiated, so `person instanceof Person` is `false`, and getters and anything the constructor derives are not there. The parameter type (`Partial<DataPropertiesOnly<Person>>`) leaves out the methods, but still lists getters, which TypeScript cannot tell apart from fields. Use [`addInstanceValidator()`](#validating-the-built-instance-addinstancevalidator) for a check that needs the instance.
-- **A class field with a default value still has to be set** to pass the compile-time check. `status: string = "open"` and `status!: string` are the same type, so the builder cannot know the class supplies the value. The default is still applied when you skip the setter and call `buildUnsafe()`; the usual answer is a factory that sets it (`static createWithDefaults(): ClassBuilderWith<TicketBuilder, "status">`). A runtime `requiredFields` entry does count the default: see [Required Fields](#-required-fields-and-validators).
+- **A class field with a default value still has to be set** to pass the compile-time check. `status: string = "open"` and `status!: string` are the same type, so the builder cannot know the class supplies the value. The default is still applied when you skip the setter and call `buildUnsafe()`; the usual answer is a factory that sets it (`static createWithDefaults(): BuilderWith<TicketBuilder, "status">`). A runtime `requiredFields` entry does count the default: see [Required Fields](#-required-fields-and-validators).
 - **A class that keeps state in `#private` fields, a closure or a `WeakMap`** cannot be copied field by field, and the builder cannot detect that. Give it a [`builderClone`](#classes-the-builder-cannot-copy-builderclone) method.
 
 ## ⬆️ Upgrading from 1.x
@@ -852,14 +852,14 @@ To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAut
 
 ### Helper types
 
-- `BuilderWith<B, S, KeysFrom>` / `ClassBuilderWith<B, S, KeysFrom>` — explicit return types for factories and custom methods; `B` is the builder returned (`this` in instance methods); `S` is the union of keys set, omit for "fully buildable"; `KeysFrom` is the builder class the keys are checked against and suggested from (defaults to `B`, pass the class when `B` is `this`).
-- `BuilderWithout<B, S, KeysFrom>` / `ClassBuilderWithout<B, S, KeysFrom>` — explicit return types for custom methods that remove properties; same arguments as `BuilderWith`, with `S` the union of keys removed (required). See [Removing in a custom method](#removing-in-a-custom-method).
+- `BuilderWith<B, S, KeysFrom>` — explicit return types for factories and custom methods of both auto builders; `B` is the builder returned (`this` in instance methods); `S` is the union of keys set, omit for "fully buildable"; `KeysFrom` is the builder class the keys are checked against and suggested from (defaults to `B`, pass the class when `B` is `this`). On a class builder, `S` names data properties and omitting it means every data property.
+- `BuilderWithout<B, S, KeysFrom>` — explicit return types for custom methods that remove properties; same arguments as `BuilderWith`, with `S` the union of keys removed (required). See [Removing in a custom method](#removing-in-a-custom-method).
 - `MissingRequiredProperties<K>` — the type the build error names when the required properties `K` are not set.
 - `RequiredPropertiesNotSet<Keys, Self, RequiredBrand>` — the type the build error names when `build()` is called on `this` inside a builder's own method; see [Understanding Error Messages](#-understanding-error-messages).
 - `RemovedRequiredProperties<K>` — the marker `removeRequiredProperty` adds; it keeps the compile-time-checked build variants unavailable.
-- `AutoBuilderBase<TBase>` / `ClassAutoBuilderBase<TBase>` — constraint for [base-builder functions](#sharing-custom-methods-the-base-builder-function) sharing logic across derived types.
+- `AutoBuilderBase<TBase>` / `ClassAutoBuilderBase<TBase>` — constraint for [base-builder functions](#sharing-custom-methods-the-base-builder-function) sharing logic across derived types. These stay two types, like `AutoBuilderApi` / `ClassAutoBuilderApi` and the other pairs below: they take the type being built rather than a builder, and a class type cannot be told apart from an object type.
 - `BuilderExtension<TBuilder, TShared>` — return type of a base-builder function; keeps the derived builder's setters and statics visible.
-- `BuilderComposerFromFactory<F>` / `ClassBuilderComposerFromFactory<F>` — callback types for nested-builder composition, inferred from a factory.
+- `BuilderComposerFromFactory<F>` — callback type for nested-builder composition, inferred from a factory of either auto builder.
 - `BuilderInit<T, P, Data>` — the named `{ requiredFields?, validators? }` constructor-options type both auto builders accept: `BuilderInit<T, Path<T>>` for object builders, `BuilderInit<T, ClassPath<T>, DataPropertiesOnly<T>>` for class builders.
 - `AutoBuilderConstructor<T>` / `ClassAutoBuilderConstructor<T>` — the abstract constructor type a factory returns; name it when storing or passing a factory result.
 - `AutoBuilderApi<T>` / `ClassAutoBuilderApi<T>` — the build/validate/clone instance API every auto builder exposes, without the generated setters.
@@ -867,7 +867,8 @@ To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAut
 - `DataPropertiesOnly<T>` — a class type with its methods stripped; the shape the class builders track and build from.
 - `ClassConstructor<T>` — the constructor signature `CeriosClassAutoBuilder(Class)` accepts for a target class without the `construct` option.
 - `ClassAutoBuilderOptions<T>` / `ClassConstructFunction<T>` — the options of `CeriosClassAutoBuilder` and the type of its `construct` function, `(data: Partial<DataPropertiesOnly<T>>) => T`.
-- `BuilderWithProperty<B, T, K>` / `ClassBuilderWithProperty<B, T, K>` — the type every generated setter returns: builder `B` with property `K` set. It shows up in hovers and in the build error; don't write it yourself, use `BuilderWith` / `ClassBuilderWith`.
+- `BuilderWithProperty<B, T, K>` / `ClassBuilderWithProperty<B, T, K>` — the type every generated setter returns: builder `B` with property `K` set (class setters return the `Class` one, which checks `K` against the data properties). It shows up in hovers and in the build error; don't write it yourself, use `BuilderWith`.
+- `ClassBuilderWith`, `ClassBuilderWithout` and `ClassBuilderComposerFromFactory` — the same types as `BuilderWith`, `BuilderWithout` and `BuilderComposerFromFactory` on a class builder. Code written for 1.x keeps using them unchanged; they are not deprecated.
 - `RequiredFieldsRecord<T>`, `Path<T>`, `ClassPath<T>`, `DeepReadonly<T>`, `OptionalKeys<T>`, `RequiredKeys<T>`, `WritableKeys<T>`.
 
 The helper types 1.x deprecated were removed in 2.0; [MIGRATION.md](MIGRATION.md#10-removed-helper-types) names the replacement for each one.

@@ -40,6 +40,8 @@ Version 2.0 removes everything 1.x deprecated and changes the behaviours below. 
 
 12. **`CeriosClassAutoBuilder` checks its second argument.** 2.0 gives the factory an options object, `CeriosClassAutoBuilder(Class, { construct })` (see [New in 2.0](#new-in-20)). A second argument that is not such an object (an array of keys, as an early version took), or one with an unknown key, now throws a `CeriosBuilderError` with code `INVALID_OPTIONS` where the builder class is declared. In 1.x anything after the class was ignored. TypeScript already rejected it, so only code that bypasses the compiler is affected: remove the argument.
 
+13. **The class builders' brand is the object builders' brand.** `InternalClassBrand<T>` is now the same type as `InternalBuilderBrand<T>`, which is what lets `BuilderWith` and the other helper types work on class builders (see [New in 2.0](#new-in-20)). Types only, and only code that looks inside the brand is affected: the `__classBuilderBrand` property no longer exists, and a conditional type that tests for `InternalBuilderBrand<...>` now matches class builders too. Use `BuilderWith` / `ClassBuilderWith` instead of reading the brand.
+
 ## Migrating from the hand-written builders
 
 The auto builders keep the complete compile-time guarantee — `build()` does not compile until every required property is set — but generate every setter for you. The sections below show the before/after for each feature.
@@ -119,7 +121,7 @@ Methods are excluded from the generated setters and from the required-property c
 
 ## 3. Custom fluent methods
 
-Custom methods carry over unchanged — they are ordinary class methods that delegate to the generated setters. Leave the return type to inference, or use `BuilderWith` (`ClassBuilderWith` for classes) if your lint requires explicit return types:
+Custom methods carry over unchanged — they are ordinary class methods that delegate to the generated setters. Leave the return type to inference, or use `BuilderWith` if your lint requires explicit return types (it works on class builders since 2.0; `ClassBuilderWith` still works too):
 
 ```typescript
 class UserBuilder extends CeriosAutoBuilder<User>() {

@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 // any mapped-type property yet (not even `Partial<T>`), so these docs appear only on TS <= 6.
 
 const SOURCE = `
-import { CeriosAutoBuilder, CeriosClassAutoBuilder } from "../../src/index";
+import { BuilderWith, CeriosAutoBuilder, CeriosClassAutoBuilder } from "../../src/index";
 
 interface User {
 	/** USER-ID-DOC */
@@ -37,6 +37,20 @@ class Person {
 }
 class PersonBuilder extends CeriosClassAutoBuilder(Person) {}
 new PersonBuilder().name("n");
+
+class Member {
+	name!: string;
+	age!: number;
+	greet(): string {
+		return this.name;
+	}
+}
+class MemberBuilder extends CeriosClassAutoBuilder(Member) {
+	adult(): BuilderWith<this, "age", MemberBuilder> {
+		return this.age(18);
+	}
+}
+new MemberBuilder().name("m").adult().build();
 `;
 
 // A virtual file next to this test, so the relative import resolves to the real sources.
@@ -117,6 +131,18 @@ describe("editor hover on generated setters (TypeScript 6 language service)", ()
 	it("shows the readable setter return type in the hover", () => {
 		const info = service.getQuickInfoAtPosition(fileName, positionOf(`id("1")`));
 		expect(ts.displayPartsToString(info?.displayParts)).toContain('BuilderWithProperty<UserBuilder, User, "id">');
+	});
+
+	it("shows the readable BuilderWith type for a class builder's custom method", () => {
+		const info = service.getQuickInfoAtPosition(fileName, positionOf("adult().build()"));
+		expect(ts.displayPartsToString(info?.displayParts)).toContain("BuilderWith<");
+		expect(ts.displayPartsToString(info?.displayParts)).toContain('"age"');
+	});
+
+	it("suggests a class builder's data properties inside BuilderWith's quotes", () => {
+		const insideQuotes = positionOf(`"age", MemberBuilder`) + 1;
+		const names = service.getCompletionsAtPosition(fileName, insideQuotes, {})?.entries.map((entry) => entry.name);
+		expect(names).toEqual(expect.arrayContaining(["name", "age"]));
 	});
 
 	it("goes to the property declaration on Go to Definition", () => {

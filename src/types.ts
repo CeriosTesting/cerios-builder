@@ -28,6 +28,31 @@ export interface BuilderTargetMarker<T> {
 export type TargetOfMarker<B extends BuilderTargetMarker<object>> = B[typeof __target] & {};
 
 /**
+ * Helper to extract only data properties (exclude methods) from a class type.
+ * This allows compile-time validation to work properly with classes.
+ * @internal
+ */
+export type DataPropertiesOnly<T> = {
+	[K in keyof T as T[K] extends (...args: never[]) => unknown ? never : K]: T[K];
+};
+
+/**
+ * The keys of what builder B builds that a helper type can count as set: every key for an
+ * object builder, the data properties for a class builder (whose methods are never set).
+ *
+ * A class builder is recognised by `addInstanceValidator`, which only class builders have; on
+ * an object builder that name is reserved, so a property called that gets the setter
+ * `addInstanceValidatorProp` instead.
+ *
+ * @internal
+ */
+export type SettableKeysOf<B extends BuilderTargetMarker<object>> = B extends {
+	addInstanceValidator(validator: never): unknown;
+}
+	? keyof DataPropertiesOnly<TargetOfMarker<B>>
+	: keyof TargetOfMarker<B>;
+
+/**
  * Unique symbol keying the phantom "removed required properties" marker.
  * @internal
  */

@@ -12,8 +12,10 @@ import {
 } from "./auto-builder-core";
 import { CeriosBuilderError, ValidatorFailures, runValidatorsAgainst, throwIfInvalid } from "./builder-error";
 import { BuilderState, StoredValidator, forkBuilder, stateOf } from "./builder-state";
+import type { InternalBuilderBrand } from "./cerios-builder";
 import type {
 	BuilderTargetMarker,
+	DataPropertiesOnly,
 	DeepReadonly,
 	IsTypeInList,
 	MaxPathDepth,
@@ -27,6 +29,9 @@ import type {
 	WithRemovedRequiredProperties,
 	WritableKeys,
 } from "./types";
+
+// Defined next to the other shared types; still importable from here, as before.
+export type { DataPropertiesOnly } from "./types";
 
 /**
  * Type representing a class constructor that can be instantiated with optional partial data.
@@ -288,22 +293,12 @@ function assertNotGetterOnly(ctor: ClassConstructor<object>, key: PropertyKey): 
 }
 
 /**
- * Helper to extract only data properties (exclude methods) from a class type.
- * This allows compile-time validation to work properly with classes.
+ * Internal brand for class-builder type-state tracking: the object builders' brand, so the
+ * helper types (`BuilderWith`, `BuilderWithout`, ...) work on a class builder too.
+ * Prefer `BuilderWith` in public APIs.
  * @internal
  */
-export type DataPropertiesOnly<T> = {
-	[K in keyof T as T[K] extends (...args: never[]) => unknown ? never : K]: T[K];
-};
-
-/**
- * Internal brand for class-builder type-state tracking.
- * Prefer `ClassBuilderWith` in public APIs.
- * @internal
- */
-export type InternalClassBrand<T> = {
-	readonly __classBuilderBrand: T;
-};
+export type InternalClassBrand<T> = InternalBuilderBrand<T>;
 
 /**
  * The writable data properties of T: what the gate may demand and what a builder can
@@ -326,7 +321,10 @@ type ClassStepKey<T extends object, S extends keyof T | ClassPath<T>> = S extend
  *
  * You see this in hovers and in build errors - `ClassBuilderWithProperty<PersonBuilder, Person, "name">`
  * reads as "a PersonBuilder with `name` set". Chained setters nest. You don't need to write
- * this type yourself; to annotate your own methods, use `ClassBuilderWith<this, "key", YourBuilder>`.
+ * this type yourself; to annotate your own methods, use `BuilderWith<this, "key", YourBuilder>`.
+ *
+ * `BuilderWithProperty<B, T, S>` gives the same type for a class builder. This is the one the
+ * class setters return, because it checks `S` against the data properties only.
  *
  * Supports both direct data-property keys ("name") and nested paths ("address.city"); a path
  * counts as setting its root property.
@@ -374,10 +372,13 @@ type ClassBuilderTargetOf<B> =
 			: never;
 
 /**
- * The return type of a class-builder factory or custom method, expressed in terms of the
- * builder itself: the class type is derived from the builder, so you only name the builder
- * and the data properties the method sets. Class methods are never counted as properties to
- * set.
+ * The return type of a class-builder factory or custom method. `BuilderWith` works on class
+ * builders too and gives the same type; this name is kept so code written for 1.x keeps
+ * compiling, and is not deprecated.
+ *
+ * Expressed in terms of the builder itself: the class type is derived from the builder, so you
+ * only name the builder and the data properties the method sets. Class methods are never
+ * counted as properties to set.
  *
  * Use root data-property names only. A method that changes a nested value sets its *root*
  * property, so a method updating `address.city` through `this.address(...)` returns
@@ -420,8 +421,11 @@ export type ClassBuilderWith<
 
 /**
  * The return type of a custom class-builder method that removes data properties - the
- * counterpart of {@link ClassBuilderWith}. Use it to annotate a method that wraps
- * `removeRequiredProperty` and/or `removeOptionalProperty`, typically a negative-test helper.
+ * counterpart of {@link ClassBuilderWith}. `BuilderWithout` works on class builders too and
+ * gives the same type; this name is kept for code written for 1.x, and is not deprecated.
+ *
+ * Use it to annotate a method that wraps `removeRequiredProperty` and/or
+ * `removeOptionalProperty`, typically a negative-test helper.
  *
  * List every data property the method removes, required or optional:
  * - A removed **required** property keeps the compile-time-checked build variants (`build()`,
@@ -461,6 +465,8 @@ type ClassBuilderTargetFromFactoryReturn<R> = ClassBuilderTargetOf<ClassBuilderB
 
 /**
  * Helper type for composition callbacks based on a class-builder factory method.
+ * `BuilderComposerFromFactory` works on class builders too; this name is kept for code written
+ * for 1.x, and is not deprecated.
  *
  * This infers both the callback input type (including presets/defaults) and the
  * fully-buildable output type directly from the factory return type.

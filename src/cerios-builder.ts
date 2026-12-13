@@ -20,6 +20,7 @@ import {
 	RemovedRequiredProperties,
 	RequiredFieldsRecord,
 	RequiredKeys,
+	SettableKeysOf,
 	TargetOfMarker,
 	UnionToIntersection,
 	WithRemovedRequiredProperties,
@@ -55,7 +56,8 @@ type StepKey<T extends object, S extends keyof T | Path<T>> = S extends keyof T
  * methods, use `BuilderWith<this, "key", YourBuilder>`.
  *
  * Supports both root keys ("name") and dot-notation paths ("address.street"); a path counts
- * as setting its root property.
+ * as setting its root property. Works on a class builder too, with the same result as
+ * `ClassBuilderWithProperty`.
  *
  * @template B - The builder before the property was set
  * @template T - The type being built
@@ -98,6 +100,10 @@ type BuilderTargetOf<B> =
  * the builder itself: the target type is derived from the builder, so you only name the
  * builder and the keys the method sets.
  *
+ * Works for both auto builders. On a class builder (`CeriosClassAutoBuilder(Person)`) the keys
+ * are its data properties, and leaving them out means every data property, never a method:
+ * the same type as `ClassBuilderWith`, which stays available.
+ *
  * Use root keys only. A method that changes a nested value sets its *root* property, so a
  * method updating `meta.note` through `this.meta({ ... })` returns `BuilderWith<this, "meta">`.
  *
@@ -107,7 +113,8 @@ type BuilderTargetOf<B> =
  * up instead, so the keys autocomplete inside the quotes.
  *
  * @template B - The builder type returned (a concrete builder class, or `this` inside a method)
- * @template S - The keys this method sets. Omit to mean "every key" (fully buildable).
+ * @template S - The keys this method sets. Omit to mean "every key" (fully buildable); for a
+ * class builder, every data property.
  * @template KeysFrom - The builder class whose properties `S` is checked against and suggested
  * from. Defaults to `B`; pass the class when `B` is `this`, which `B` must extend.
  *
@@ -126,7 +133,7 @@ type BuilderTargetOf<B> =
  */
 export type BuilderWith<
 	B extends KeysFrom,
-	S extends keyof TargetOfMarker<KeysFrom> = keyof TargetOfMarker<B>,
+	S extends keyof TargetOfMarker<KeysFrom> = SettableKeysOf<B>,
 	KeysFrom extends BuilderTargetMarker<object> = B,
 > = B & BuilderWithBrand<TargetOfMarker<KeysFrom>, S>;
 
@@ -144,6 +151,8 @@ export type BuilderWith<
  *
  * As with `BuilderWith`, start with `this` in an instance method (so everything set earlier in
  * the chain is kept) and end with the builder class, so the keys autocomplete inside the quotes.
+ *
+ * Works for both auto builders: on a class builder it is the same type as `ClassBuilderWithout`.
  *
  * @template B - The builder type returned (a concrete builder class, or `this` inside a method)
  * @template S - The keys this method removes
@@ -175,7 +184,8 @@ type BuilderTargetFromFactoryReturn<R> = BuilderTargetOf<BuilderBaseFromFactoryR
  * Helper type for composition callbacks based on a builder factory method.
  *
  * This infers both the callback input type (including presets/defaults) and the
- * fully-buildable output type directly from the factory return type.
+ * fully-buildable output type directly from the factory return type. Works for a class
+ * builder's factory too, where "fully buildable" means every data property is set.
  *
  * @template F - A builder factory function type (for example: `typeof MyBuilder.createWithDefaults`)
  */
@@ -184,7 +194,10 @@ export type BuilderComposerFromFactory<F extends (...args: never[]) => unknown> 
 ) => BuilderWithProperty<
 	BuilderBaseFromFactoryReturn<ReturnType<F>>,
 	BuilderTargetFromFactoryReturn<ReturnType<F>>,
-	keyof BuilderTargetFromFactoryReturn<ReturnType<F>>
+	Extract<
+		SettableKeysOf<BuilderBaseFromFactoryReturn<ReturnType<F>> & BuilderTargetMarker<object>>,
+		keyof BuilderTargetFromFactoryReturn<ReturnType<F>>
+	>
 >;
 
 /**
