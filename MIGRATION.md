@@ -38,6 +38,8 @@ Version 2.0 removes everything 1.x deprecated and changes the behaviours below. 
 
 11. **Properties named like the builder's 1.x internal members get setters under their own names.** In 1.x the builder's internal fields and helpers were ordinary members at runtime, so their names were reserved and a property with one of them got a `Prop`-suffixed setter. Since 2.0 a builder has no internal members, and these properties get setters under their own names: `snapshot` is set with `snapshot()` instead of `snapshotProp()`, and the same for `instantiate`, `createBuilder`, `instantiateBuilder`, `getClassConstructor`, `validateRequiredFields`, `runValidators`, `assertValid`, `_actual`, `_requiredFields`, `_validators` and `_classConstructor`. TypeScript reports every `<name>Prop()` call that no longer exists; rename it. Code that read a builder's internal fields at runtime (`(builder as any)._actual`) no longer finds them: use `buildPartial()`.
 
+12. **`CeriosClassAutoBuilder` checks its second argument.** 2.0 gives the factory an options object, `CeriosClassAutoBuilder(Class, { construct })` (see [New in 2.0](#new-in-20)). A second argument that is not such an object (an array of keys, as an early version took), or one with an unknown key, now throws a `CeriosBuilderError` with code `INVALID_OPTIONS` where the builder class is declared. In 1.x anything after the class was ignored. TypeScript already rejected it, so only code that bypasses the compiler is affected: remove the argument.
+
 ## Migrating from the hand-written builders
 
 The auto builders keep the complete compile-time guarantee — `build()` does not compile until every required property is set — but generate every setter for you. The sections below show the before/after for each feature.

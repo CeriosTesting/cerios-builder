@@ -17,6 +17,7 @@ export type {
 	ClassAutoBuilderApi,
 	ClassAutoBuilderBase,
 	ClassAutoBuilderConstructor,
+	ClassAutoBuilderOptions,
 	ClassAutoSetters,
 } from "./cerios-class-auto-builder.js";
 export type {
@@ -24,6 +25,7 @@ export type {
 	ClassBuilderWith,
 	ClassBuilderWithout,
 	ClassBuilderWithProperty,
+	ClassConstructFunction,
 	ClassConstructor,
 	ClassPath,
 	DataPropertiesOnly,

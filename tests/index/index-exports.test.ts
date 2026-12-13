@@ -106,6 +106,13 @@ describe("public export surface", () => {
 		expectTypeOf<keyof DataPropertiesOnly<Person>>().toEqualTypeOf<"name">();
 	});
 
+	it("exports the types of CeriosClassAutoBuilder's construct option", () => {
+		const construct: api.ClassConstructFunction<Person> = (data) => new Person(data);
+		const options: api.ClassAutoBuilderOptions<Person> = { construct };
+		expectTypeOf(construct).parameter(0).toEqualTypeOf<Partial<DataPropertiesOnly<Person>>>();
+		expect(api.CeriosClassAutoBuilder(Person, options)).toBe(api.CeriosClassAutoBuilder(Person, { construct }));
+	});
+
 	it("exports the types that appear in the build error and in removeRequiredProperty", () => {
 		// MissingRequiredProperties is what the compile error names; RemovedRequiredProperties
 		// is part of removeRequiredProperty's return type.

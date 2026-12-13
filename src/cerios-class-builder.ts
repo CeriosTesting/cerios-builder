@@ -35,6 +35,15 @@ import type {
 export type ClassConstructor<T> = new (data?: Partial<T>) => T;
 
 /**
+ * Makes the class instance from the values a class builder collected; see the `construct`
+ * option of `CeriosClassAutoBuilder`. Receives a copy of the values set so far, so it may
+ * change them freely, and must return an instance of the class.
+ *
+ * @template T - The class being built
+ */
+export type ClassConstructFunction<T> = (data: Partial<DataPropertiesOnly<T>>) => T;
+
+/**
  * Getter-only accessor names per target class, computed once per class.
  * @internal
  */
@@ -179,6 +188,51 @@ function shouldAssign<T extends object>(
 	}
 	// A default exists and the instance still holds it: the data never reached this key.
 	return deepEquals(instance[key], defaults[key as string]);
+}
+
+/**
+ * Makes the instance through the builder's `construct` option. Nothing is assigned afterwards:
+ * the function decides what the instance holds.
+ *
+ * @throws {CeriosBuilderError} with code `INVALID_OPTIONS` if the function returns something
+ * that is not an instance of the class
+ */
+function constructThrough<T extends object>(state: ClassBuilderState<T>, construct: ClassConstructFunction<T>): T {
+	// A copy, like the data handed to a constructor: the function may change what it is given.
+	const instance: unknown = construct(deepCloneState(state.data));
+	if (!(instance instanceof state.classConstructor)) {
+		throw new CeriosBuilderError(
+			`The construct option of the ${state.classConstructor.name} builder returned ${describeConstructed(instance)}, not an instance of ${state.classConstructor.name}.`,
+			[],
+			[],
+			{ code: "INVALID_OPTIONS" },
+		);
+	}
+	return instance;
+}
+
+/** Names what a `construct` function returned, for its error message. */
+function describeConstructed(value: unknown): string {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) {
+		return String(value);
+	}
+	const prototype = Object.getPrototypeOf(value) as { constructor?: { name?: string } } | null;
+	if (prototype === null || prototype === Object.prototype) {
+		return "a plain object";
+	}
+	// An anonymous class has the name "", not undefined.
+	const name = prototype.constructor?.name ?? "";
+	return name === "" ? "an instance of an anonymous class" : `an instance of ${name}`;
+}
+
+/**
+ * Makes the instance from the builder's state, without any check: through the `construct`
+ * option when the builder has one, otherwise with `new Class(data)`.
+ */
+function makeInstance<T extends object>(state: ClassBuilderState<T>): T {
+	return state.construct === undefined
+		? constructTarget(state.classConstructor, state.data)
+		: constructThrough(state, state.construct);
 }
 
 /**
@@ -481,8 +535,13 @@ export interface CeriosClassBuilder<T extends object> extends BuilderTargetMarke
  * @internal
  */
 export interface ClassBuilderState<T extends object> extends BuilderState<T> {
-	/** The class to instantiate when building. */
+	/**
+	 * The class to instantiate when building. With `construct` it may have any constructor
+	 * shape, abstract included; it is then only used for `instanceof` and the getter-only guard.
+	 */
 	readonly classConstructor: ClassConstructor<T>;
+	/** Makes the instance instead of `new classConstructor(data)`, when the builder was given one. */
+	readonly construct: ClassConstructFunction<T> | undefined;
 }
 
 /**
@@ -731,11 +790,12 @@ export function initialClassState<T extends object>(
 	data: Partial<T>,
 	requiredFields: ReadonlySet<string> | undefined,
 	validators: ReadonlyArray<StoredValidator<T>>,
+	construct: ClassConstructFunction<T> | undefined,
 ): ClassBuilderState<T> {
 	for (const key of Object.keys(data)) {
 		assertNotGetterOnly(classConstructor, key);
 	}
-	return { classConstructor, data, requiredFields, validators };
+	return { classConstructor, construct, data, requiredFields, validators };
 }
 
 /**
@@ -773,7 +833,7 @@ function runValidators<T extends object>(state: ClassBuilderState<T>): Validator
 function instantiate<T extends object>(builder: unknown, validatedBy?: string): T {
 	const state = classState<T>(builder);
 	if (validatedBy === undefined) {
-		return constructTarget(state.classConstructor, state.data);
+		return makeInstance(state);
 	}
 
 	const assertValid = (missing: ReadonlyArray<string>, missingCause?: { readonly error: unknown }): void =>
@@ -783,10 +843,10 @@ function instantiate<T extends object>(builder: unknown, validatedBy?: string): 
 	let instance: T;
 	if (notSetOnBuilder.length === 0) {
 		assertValid([]);
-		instance = constructTarget(state.classConstructor, state.data);
+		instance = makeInstance(state);
 	} else {
 		try {
-			instance = constructTarget(state.classConstructor, state.data);
+			instance = makeInstance(state);
 		} catch (error) {
 			assertValid(notSetOnBuilder, { error });
 			throw error;

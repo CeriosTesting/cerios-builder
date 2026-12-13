@@ -219,10 +219,11 @@ describe("CeriosClassAutoBuilder - compile-time safety", () => {
 		expect(person).toEqual(new Person({ name: "Alice", age: 40 }));
 	});
 
-	it("takes exactly one argument - the excluded-keys parameter is gone", () => {
+	it("rejects a list of excluded keys - that parameter is gone", () => {
 		// @ts-expect-error - the factory no longer takes an excluded-keys argument
-		const base = CeriosClassAutoBuilder(Person, ["name"]);
-		expect(base).toBeDefined();
+		expect(() => CeriosClassAutoBuilder(Person, ["name"])).toThrow(
+			expect.objectContaining({ code: "INVALID_OPTIONS", message: expect.stringContaining("received an array") }),
+		);
 	});
 
 	it("builds an all-optional class without any setter call", () => {

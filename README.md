@@ -104,7 +104,7 @@ person instanceof Person; // true
 
 ### How the class constructor is used
 
-`build()` calls `new Person(data)` with a copy of the values set on the builder, then fills in what the constructor left out:
+Unless you pass [`construct`](#making-the-instance-yourself-construct), `build()` calls `new Person(data)` with a copy of the values set on the builder, then fills in what the constructor left out:
 
 - A value the constructor stored as it was is left alone.
 - A value the constructor **derived** from the data (trimmed, converted, wrapped) is kept — the builder does not overwrite it with the raw value.
@@ -117,6 +117,34 @@ To tell a derived value from a field initializer's, the builder constructs the c
 - A constructor that throws when called without data has no defaults to compare with, so every value is assigned afterwards.
 
 The class is constructed once per build, and the copy it receives is its own to keep or change.
+
+### Making the instance yourself: `construct`
+
+A class whose constructor does not take one data object — positional parameters, required arguments, an abstract base class — cannot be built with `new Class(data)`. Pass `construct` to say how to make it:
+
+```typescript
+class Point {
+	label?: string;
+
+	constructor(
+		readonly x: number,
+		readonly y: number,
+	) {}
+}
+
+class PointBuilder extends CeriosClassAutoBuilder(Point, {
+	construct: (data) => Object.assign(new Point(data.x ?? 0, data.y ?? 0), { label: data.label }),
+}) {}
+
+const point = new PointBuilder({ x: 3, y: 4 }).label("origin offset").build();
+```
+
+- `construct` receives a copy of the values set so far (`Partial<DataPropertiesOnly<Point>>`) and must return an instance of the class. Anything else throws a `CeriosBuilderError` with code `INVALID_OPTIONS` when building.
+- **Nothing is assigned afterwards.** None of the rules above apply: a value `construct` does not pass on is not on the built instance. That is what makes it predictable, and what makes it the way out of the limitations above (a default parameter, a field initializer that changes every time).
+- It runs in every build method, after the required-field check and the validators of the validating ones, and before the [instance validators](#validating-the-built-instance-addinstancevalidator). A runtime required field counts a value `construct` supplies, as it does a field initializer's.
+- With `construct`, the class may have any constructor, abstract included: `construct` can return an instance of a subclass. Without it, a class whose constructor does not accept `(data?: Partial<T>)` is a compile error.
+- `CeriosClassAutoBuilder(Point, { construct })` returns the same base class for the same class and the same function. Declare the function once, or pass the options once in the `extends` clause as above; an arrow function written inline in two places makes two different base classes, which only matters if you compare them or use `instanceof` across them.
+- An unknown option, or a `construct` that is not a function, throws `INVALID_OPTIONS` where the builder class is declared.
 
 ## ✍️ Custom Methods
 
@@ -792,7 +820,7 @@ test("free products skip payment", () => {
 ### Factories
 
 - `CeriosAutoBuilder<T>()` — returns an abstract base class with an auto setter per property of `T`.
-- `CeriosClassAutoBuilder(Class)` — the same for a class; building instantiates `Class`. Returns the same (memoised) base class for the same `Class`, so `instanceof` works across calls.
+- `CeriosClassAutoBuilder(Class, options?)` — the same for a class; building instantiates `Class`. Returns the same (memoised) base class for the same `Class` (and the same `construct` function), so `instanceof` works across calls. The one option, `construct`, makes the instance yourself; see [Making the instance yourself](#making-the-instance-yourself-construct).
 
 ### Constructor
 
@@ -837,7 +865,8 @@ To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAut
 - `AutoBuilderApi<T>` / `ClassAutoBuilderApi<T>` — the build/validate/clone instance API every auto builder exposes, without the generated setters.
 - `AutoSetters<T>` / `ClassAutoSetters<T>` — the generated bare-name setters (one per property; the class variant covers **writable** data properties only — methods, getter-only accessors, and `readonly` fields are excluded).
 - `DataPropertiesOnly<T>` — a class type with its methods stripped; the shape the class builders track and build from.
-- `ClassConstructor<T>` — the constructor signature `CeriosClassAutoBuilder(Class)` accepts for a target class.
+- `ClassConstructor<T>` — the constructor signature `CeriosClassAutoBuilder(Class)` accepts for a target class without the `construct` option.
+- `ClassAutoBuilderOptions<T>` / `ClassConstructFunction<T>` — the options of `CeriosClassAutoBuilder` and the type of its `construct` function, `(data: Partial<DataPropertiesOnly<T>>) => T`.
 - `BuilderWithProperty<B, T, K>` / `ClassBuilderWithProperty<B, T, K>` — the type every generated setter returns: builder `B` with property `K` set. It shows up in hovers and in the build error; don't write it yourself, use `BuilderWith` / `ClassBuilderWith`.
 - `RequiredFieldsRecord<T>`, `Path<T>`, `ClassPath<T>`, `DeepReadonly<T>`, `OptionalKeys<T>`, `RequiredKeys<T>`, `WritableKeys<T>`.
 

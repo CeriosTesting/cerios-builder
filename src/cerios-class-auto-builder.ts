@@ -11,10 +11,12 @@ import {
 	throwRemovedConstructorArguments,
 	toRequiredPaths,
 } from "./auto-builder-core";
+import { CeriosBuilderError } from "./builder-error";
 import { registerBuilder } from "./builder-state";
 import {
 	CeriosClassBuilder,
 	initialClassState,
+	ClassConstructFunction,
 	ClassConstructor,
 	ClassPath,
 	DataPropertiesOnly,
@@ -203,6 +205,72 @@ export type ClassAutoBuilderBase<TBase extends object> = abstract new (
 	};
 
 /**
+ * The options of {@link CeriosClassAutoBuilder}.
+ *
+ * @template T - The class being built
+ */
+export interface ClassAutoBuilderOptions<T extends object> {
+	/**
+	 * Makes the instance from the values collected so far, instead of `new Class(data)`. Use it
+	 * for a class whose constructor does not take one data object (positional parameters, an
+	 * abstract base class), or whenever you want to decide yourself how the class is made.
+	 *
+	 * It receives a copy of the values set so far and must return an instance of the class.
+	 * Nothing is assigned to the instance afterwards, so a value `construct` does not pass on is
+	 * not on the built instance. It runs in every build method, after the runtime checks of the
+	 * validating ones and before the instance validators.
+	 *
+	 * @example
+	 * ```typescript
+	 * class Point {
+	 *   constructor(readonly x: number, readonly y: number) {}
+	 * }
+	 *
+	 * class PointBuilder extends CeriosClassAutoBuilder(Point, {
+	 *   construct: (data) => new Point(data.x ?? 0, data.y ?? 0),
+	 * }) {}
+	 * ```
+	 */
+	construct?: ClassConstructFunction<T>;
+}
+
+/**
+ * Rejects a factory options object with an unknown key or a `construct` that is not a
+ * function, where the builder class is declared rather than at the first build.
+ *
+ * @throws {CeriosBuilderError} with code `INVALID_OPTIONS`
+ * @internal
+ */
+function assertClassAutoBuilderOptions(options: unknown): void {
+	if (options === undefined) {
+		return;
+	}
+	const fail = (problem: string): never => {
+		throw new CeriosBuilderError(
+			`Invalid CeriosClassAutoBuilder options: ${problem}. The options are { construct?: (data) => instance }.`,
+			[],
+			[],
+			{ code: "INVALID_OPTIONS" },
+		);
+	};
+	if (options === null || typeof options !== "object") {
+		fail(`expected an object but received ${options === null ? "null" : typeof options}`);
+	}
+	if (Array.isArray(options)) {
+		// What the long-removed excluded-keys argument looked like.
+		fail("received an array. The factory takes no list of keys; every writable data property gets a setter");
+	}
+	const unknownKeys = Object.keys(options as object).filter((key) => key !== "construct");
+	if (unknownKeys.length > 0) {
+		fail(`unknown ${unknownKeys.length === 1 ? "key" : "keys"} ${unknownKeys.map((key) => `"${key}"`).join(", ")}`);
+	}
+	const { construct } = options as { construct?: unknown };
+	if (construct !== undefined && typeof construct !== "function") {
+		fail(`construct must be a function but received ${construct === null ? "null" : typeof construct}`);
+	}
+}
+
+/**
  * One runtime class per target class, rather than per factory call.
  *
  * Without this, `CeriosClassAutoBuilder(Person) === CeriosClassAutoBuilder(Person)` is
@@ -213,6 +281,15 @@ export type ClassAutoBuilderBase<TBase extends object> = abstract new (
  * @internal
  */
 const RUNTIME_CACHE = new WeakMap<object, ClassAutoBuilderConstructor<object>>();
+
+/**
+ * The runtime classes made with a `construct` option: one per class and per `construct`
+ * function, which is the only other thing the runtime class captures. Calls that pass the same
+ * function share the class; an inline arrow function is a new function on every call.
+ *
+ * @internal
+ */
+const CONSTRUCT_RUNTIME_CACHE = new WeakMap<object, WeakMap<object, ClassAutoBuilderConstructor<object>>>();
 
 /**
  * Creates a base class with automatic bare-name setters for every **writable** data
@@ -243,14 +320,46 @@ const RUNTIME_CACHE = new WeakMap<object, ClassAutoBuilderConstructor<object>>()
  * generated setter — a custom method cannot reuse a data property's exact name, because
  * the method would shadow the setter it needs to call.
  *
+ * Without options, the class is made with `new Class(data)`, so its constructor must accept
+ * one optional data object. For any other constructor, pass `construct`; see
+ * {@link ClassAutoBuilderOptions}.
+ *
  * @param classConstructor - The class constructor to instantiate on build
+ * @param options - `construct`, to make the instance yourself
+ * @template T - The class type to build
+ * @returns An abstract base class to extend
+ * @throws {CeriosBuilderError} with code `INVALID_OPTIONS` for an unknown option or a
+ * `construct` that is not a function
+ */
+export function CeriosClassAutoBuilder<T extends object>(
+	classConstructor: ClassConstructor<T>,
+	options?: NoInfer<ClassAutoBuilderOptions<T>>,
+): ClassAutoBuilderConstructor<T>;
+/**
+ * Creates a class auto builder for a class whose constructor does not take one data object,
+ * such as positional parameters or an abstract class. `construct` makes the instance.
+ *
+ * @param classConstructor - The class being built; with `construct`, any constructor shape
+ * @param options - `construct`, which makes the instance from the collected values
  * @template T - The class type to build
  * @returns An abstract base class to extend
  */
 export function CeriosClassAutoBuilder<T extends object>(
-	classConstructor: ClassConstructor<T>,
+	classConstructor: abstract new (...args: never[]) => T,
+	options: NoInfer<Required<ClassAutoBuilderOptions<T>>>,
+): ClassAutoBuilderConstructor<T>;
+export function CeriosClassAutoBuilder<T extends object>(
+	classConstructorArgument: abstract new (...args: never[]) => T,
+	options?: ClassAutoBuilderOptions<T>,
 ): ClassAutoBuilderConstructor<T> {
-	const cached = RUNTIME_CACHE.get(classConstructor);
+	assertClassAutoBuilderOptions(options);
+	// Without `construct` only a constructor that takes the data object gets here (the first
+	// overload). With it, the constructor is never called by the builder, only used for
+	// `instanceof` and its prototype.
+	const classConstructor = classConstructorArgument as ClassConstructor<T>;
+	const construct = options?.construct;
+	const cacheForClass = construct === undefined ? RUNTIME_CACHE : CONSTRUCT_RUNTIME_CACHE.get(classConstructor);
+	const cached = cacheForClass?.get(construct ?? classConstructor);
 	if (cached) {
 		return cached as ClassAutoBuilderConstructor<T>;
 	}
@@ -273,6 +382,7 @@ export function CeriosClassAutoBuilder<T extends object>(
 				deepCloneState(data ?? {}),
 				init.requiredFields === undefined ? undefined : new Set(toRequiredPaths(init.requiredFields)),
 				[...(init.validators ?? [])],
+				construct,
 			);
 			super();
 			// The builder callers see is the setter proxy. Copy-on-write never runs this
@@ -289,7 +399,14 @@ export function CeriosClassAutoBuilder<T extends object>(
 		return new this(deepCloneState(instance));
 	};
 
-	RUNTIME_CACHE.set(classConstructor, ClassAutoBuilderRuntime as unknown as ClassAutoBuilderConstructor<object>);
+	const runtime = ClassAutoBuilderRuntime as unknown as ClassAutoBuilderConstructor<object>;
+	if (construct === undefined) {
+		RUNTIME_CACHE.set(classConstructor, runtime);
+	} else {
+		const byConstruct = CONSTRUCT_RUNTIME_CACHE.get(classConstructor) ?? new WeakMap();
+		byConstruct.set(construct, runtime);
+		CONSTRUCT_RUNTIME_CACHE.set(classConstructor, byConstruct);
+	}
 
 	return ClassAutoBuilderRuntime as unknown as ClassAutoBuilderConstructor<T>;
 }
