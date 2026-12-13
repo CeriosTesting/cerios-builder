@@ -621,8 +621,14 @@ function classState<T extends object>(builder: unknown): ClassBuilderState<T> {
 
 /**
  * Validates the seed data a class builder is constructed with and returns its initial state.
- * Seed data bypasses `setProperty`, so it needs the same getter-only guard here. A builder with
- * `construct` skips it, as `setProperty` does: nothing is assigned to its instance.
+ * Seed data bypasses `setProperty`, so it needs the same guards here:
+ * - An own `__proto__` key, as `JSON.parse` makes from untrusted input, is rejected. The data is
+ *   handed to the class's constructor, where `Object.assign(this, data)` would re-parent the
+ *   instance: no longer an instance of the class, with the attacker's properties inherited.
+ * - A getter-only accessor is rejected. A builder with `construct` skips this one, as
+ *   `setProperty` does: nothing is assigned to its instance.
+ *
+ * @throws {CeriosBuilderError} with code `UNSAFE_PROPERTY_KEY` or `READ_ONLY_ACCESSOR`
  * @internal
  */
 export function initialClassState<T extends object>(
@@ -632,6 +638,9 @@ export function initialClassState<T extends object>(
 	validators: ReadonlyArray<StoredValidator<T>>,
 	construct: ClassConstructFunction<T> | undefined,
 ): ClassBuilderState<T> {
+	if (Object.prototype.hasOwnProperty.call(data, "__proto__")) {
+		assertSafeKey("__proto__");
+	}
 	if (construct === undefined) {
 		for (const key of ownEnumerableKeys(data)) {
 			assertNotGetterOnly(classConstructor, key);

@@ -141,3 +141,35 @@ describe("CeriosClassAutoBuilder options that are not a plain object", () => {
 		);
 	});
 });
+
+describe("an own __proto__ key in a class builder's seed data", () => {
+	class Plain {
+		name?: string;
+
+		constructor(data?: Partial<Plain>) {
+			Object.assign(this, data);
+		}
+
+		greet(): string {
+			return "hi";
+		}
+	}
+	class PlainBuilder extends CeriosClassAutoBuilder(Plain) {}
+
+	// What JSON.parse makes of untrusted input: an own property named __proto__.
+	const parsed = (): Plain => JSON.parse('{"name":"x","__proto__":{"isAdmin":true}}') as Plain;
+
+	it.each([
+		["the seed data", (): unknown => new PlainBuilder(parsed())],
+		["from()", (): unknown => PlainBuilder.from(parsed())],
+	])("is rejected in %s, like a setter for it", (_, seed) => {
+		const error = captureError(seed);
+
+		expect(error.code).toBe("UNSAFE_PROPERTY_KEY");
+		expect(error.message).toContain('Unsafe property key "__proto__"');
+	});
+
+	it("is not confused with the inherited accessor every object has", () => {
+		expect(new PlainBuilder({ name: "x" }).build()).toBeInstanceOf(Plain);
+	});
+});
