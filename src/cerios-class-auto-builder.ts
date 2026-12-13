@@ -129,7 +129,7 @@ export interface ClassAutoBuilderApi<T extends object>
  */
 export type ClassAutoBuilderConstructor<T extends object> = (abstract new (
 	data?: Partial<DataPropertiesOnly<T>>,
-	init?: BuilderInit<T, ClassPath<T>, DataPropertiesOnly<T>>,
+	init?: BuilderInit<T, ClassPath<T>, DataPropertiesOnly<T>, WritableDataProperties<T>>,
 ) => ClassAutoBuilderApi<T> & ClassAutoSetters<T>) & {
 	/**
 	 * Creates a builder seeded from an existing instance (deep-cloned).
@@ -194,7 +194,7 @@ export type ClassAutoBuilderBase<TBase extends object> = abstract new (
 ) => ClassSetterMaps<TBase, { [K in keyof TBase]-?: NonNullable<TBase[K]> }> &
 	BuilderTargetMarker<TBase, WritableDataProperties<TBase>> &
 	Pick<ClassAutoBuilderApi<TBase>, "buildPartial" | "buildUnsafe" | "buildWithoutCompileTimeValidation"> &
-	BaseViewRemovalApi<DataPropertiesOnly<TBase>> & {
+	BaseViewRemovalApi<WritableDataProperties<TBase>> & {
 		/** Creates an independent copy of the builder with deep-cloned state. */
 		clone<Self>(this: Self): Self;
 		/** Adds a custom validator that runs during build; it receives the collected values, without the methods. */
@@ -364,7 +364,10 @@ export function CeriosClassAutoBuilder<T extends object>(
 	}
 
 	class ClassAutoBuilderRuntime extends CeriosClassBuilder<T> {
-		public constructor(data?: Partial<T>, init: BuilderInit<T, ClassPath<T>, DataPropertiesOnly<T>> = {}) {
+		public constructor(
+			data?: Partial<T>,
+			init: BuilderInit<T, ClassPath<T>, DataPropertiesOnly<T>, WritableDataProperties<T>> = {},
+		) {
 			assertNoRemovedStatic(new.target, "requiredDataProperties");
 			if (typeof data === "function") {
 				throwRemovedConstructorArguments(

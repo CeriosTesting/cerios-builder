@@ -22,7 +22,6 @@ import {
 	RequiredKeys,
 	CompleteOfMarker,
 	SettableKeysOf,
-	TargetOfMarker,
 	UnionToIntersection,
 	WithRemovedRequiredProperties,
 } from "./types";
@@ -140,12 +139,12 @@ type BuilderTargetOf<B> =
  */
 export type BuilderWith<
 	B extends KeysFrom,
-	S extends keyof TargetOfMarker<KeysFrom> | EveryProperty = EveryProperty,
+	S extends keyof CompleteOfMarker<KeysFrom> | EveryProperty = EveryProperty,
 	KeysFrom extends BuilderTargetMarker<object> = B,
 > = B &
 	([S] extends [EveryProperty]
 		? InternalBuilderBrand<CompleteOfMarker<KeysFrom>>
-		: BuilderWithBrand<TargetOfMarker<KeysFrom>, Exclude<S, EveryProperty>>);
+		: BuilderWithBrand<CompleteOfMarker<KeysFrom>, Exclude<S, EveryProperty>>);
 
 /**
  * Unique symbol behind {@link EveryProperty}.
@@ -197,9 +196,9 @@ type EveryProperty = typeof __everyProperty;
  */
 export type BuilderWithout<
 	B extends KeysFrom,
-	S extends keyof TargetOfMarker<KeysFrom>,
+	S extends keyof CompleteOfMarker<KeysFrom>,
 	KeysFrom extends BuilderTargetMarker<object> = B,
-> = WithRemovedRequiredProperties<B, Extract<S, RequiredKeys<TargetOfMarker<KeysFrom>>>>;
+> = WithRemovedRequiredProperties<B, Extract<S, RequiredKeys<CompleteOfMarker<KeysFrom>>>>;
 
 type BuilderBaseFromFactoryReturn<R> = R extends (infer B) & InternalBuilderBrand<unknown> ? B : R;
 

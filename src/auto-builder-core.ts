@@ -1058,8 +1058,8 @@ export const autoSetterHandler: ProxyHandler<object> = {
  * receive: `T` for object builders, `DataPropertiesOnly<T>` for class builders, whose
  * validators run before the class is instantiated and so never see its methods
  */
-export type BuilderInit<T extends object, P, Data extends object = T> = {
-	requiredFields?: ReadonlyArray<P> | RequiredFieldsRecord<Data>;
+export type BuilderInit<T extends object, P, Data extends object = T, Settable extends object = Data> = {
+	requiredFields?: ReadonlyArray<P> | RequiredFieldsRecord<Data, Settable>;
 	validators?: Array<(obj: Partial<Data>) => boolean | string>;
 };
 
@@ -1404,13 +1404,13 @@ export interface CommonAutoBuilderApi<T extends object, Data extends object, Req
 	 * Accepts either an array of dot-notation paths, or an exhaustive
 	 * {@link RequiredFieldsRecord} that the compiler forces you to keep complete.
 	 */
-	setRequiredFields(fields: ReadonlyArray<PathType> | RequiredFieldsRecord<Data>): this;
+	setRequiredFields(fields: ReadonlyArray<PathType> | RequiredFieldsRecord<Data, BrandPayload<RequiredBrand>>): this;
 
 	/**
 	 * Removes a previously set optional property.
 	 * For a required property, use {@link removeRequiredProperty}.
 	 */
-	removeOptionalProperty<K extends OptionalKeys<Data>>(key: K): this;
+	removeOptionalProperty<K extends OptionalKeys<BrandPayload<RequiredBrand>>>(key: K): this;
 
 	/**
 	 * Removes a required property - typically to produce an invalid object for a negative
@@ -1431,7 +1431,9 @@ export interface CommonAutoBuilderApi<T extends object, Data extends object, Req
 	 * valid.build(); // still fine - `valid` is unaffected
 	 * ```
 	 */
-	removeRequiredProperty<K extends RequiredKeys<Data>>(key: K): this & RemovedRequiredProperties<K>;
+	removeRequiredProperty<K extends RequiredKeys<BrandPayload<RequiredBrand>>>(
+		key: K,
+	): this & RemovedRequiredProperties<K>;
 
 	/**
 	 * Removes every property that is not one of the builder's runtime required fields - the

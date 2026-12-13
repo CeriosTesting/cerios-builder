@@ -290,11 +290,15 @@ function assertNotGetterOnly(ctor: ClassConstructor<object>, key: PropertyKey): 
 }
 
 /**
- * The writable data properties of T: what the gate may demand and what a builder can
- * actually assign. Getter-only accessors surface as `readonly` properties, so this view is
- * what keeps them out of the build gate — a gate demanding a computed property would make
- * the class unbuildable through the validated variants.
- * @internal
+ * The data properties of class T that a setter can set: no methods, getters or `readonly`
+ * fields. A class builder's `build()` checks these, and they are the keys its `BuilderWith`,
+ * `BuilderWithout`, `removeRequiredProperty()` and `removeOptionalProperty()` accept.
+ *
+ * Getter-only accessors surface as `readonly` properties, so this view is what keeps them out
+ * of the build gate: a gate demanding a computed property would make the class unbuildable
+ * through the validated variants.
+ *
+ * @template T - The class type
  */
 export type WritableDataProperties<T> = Pick<DataPropertiesOnly<T>, WritableKeys<DataPropertiesOnly<T>>>;
 
@@ -409,7 +413,9 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @param fields - Dot-notation paths, or an exhaustive {@link RequiredFieldsRecord}
 	 * @returns A new builder with these required fields
 	 */
-	setRequiredFields(fields: ReadonlyArray<ClassPath<T>> | RequiredFieldsRecord<DataPropertiesOnly<T>>): this {
+	setRequiredFields(
+		fields: ReadonlyArray<ClassPath<T>> | RequiredFieldsRecord<DataPropertiesOnly<T>, WritableDataProperties<T>>,
+	): this {
 		return forkBuilder<this, ClassBuilderState<T>>(this, { requiredFields: new Set<string>(toRequiredPaths(fields)) });
 	}
 
@@ -459,7 +465,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @param key - The optional property to remove
 	 * @returns A new builder without the property
 	 */
-	removeOptionalProperty<K extends OptionalKeys<DataPropertiesOnly<T>>>(key: K): this {
+	removeOptionalProperty<K extends OptionalKeys<WritableDataProperties<T>>>(key: K): this {
 		const data = { ...classState<T>(this).data };
 		delete data[key as keyof T];
 		return forkBuilder<this, ClassBuilderState<T>>(this, { data });
@@ -475,7 +481,9 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @param key - The required property to remove
 	 * @returns A new builder without the property
 	 */
-	removeRequiredProperty<K extends RequiredKeys<DataPropertiesOnly<T>>>(key: K): this & RemovedRequiredProperties<K> {
+	removeRequiredProperty<K extends RequiredKeys<WritableDataProperties<T>>>(
+		key: K,
+	): this & RemovedRequiredProperties<K> {
 		const data = { ...classState<T>(this).data };
 		delete data[key as keyof T];
 		return forkBuilder<this, ClassBuilderState<T>>(this, { data });

@@ -25,6 +25,7 @@ export type {
 	ClassConstructor,
 	ClassPath,
 	DataPropertiesOnly,
+	WritableDataProperties,
 } from "./cerios-class-builder.js";
 export type {
 	DeepReadonly,

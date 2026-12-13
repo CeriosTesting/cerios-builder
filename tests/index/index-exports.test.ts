@@ -105,6 +105,14 @@ describe("public export surface", () => {
 		expectTypeOf<keyof DataPropertiesOnly<Person>>().toEqualTypeOf<"name">();
 	});
 
+	it("exports WritableDataProperties, the properties a class builder's setters set", () => {
+		class Ticket {
+			title!: string;
+			readonly id: string = "t1";
+		}
+		expectTypeOf<keyof api.WritableDataProperties<Ticket>>().toEqualTypeOf<"title">();
+	});
+
 	it("exports the types of CeriosClassAutoBuilder's construct option", () => {
 		const construct: api.ClassConstructFunction<Person> = (data) => new Person(data);
 		const options: api.ClassAutoBuilderOptions<Person> = { construct };

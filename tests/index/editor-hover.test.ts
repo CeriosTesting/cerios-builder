@@ -41,6 +41,10 @@ new PersonBuilder().name("n");
 class Member {
 	name!: string;
 	age!: number;
+	readonly id: string = "m1";
+	get label(): string {
+		return this.name;
+	}
 	greet(): string {
 		return this.name;
 	}
@@ -148,6 +152,10 @@ describe("editor hover on generated setters (TypeScript 6 language service)", ()
 		const insideQuotes = positionOf(`"age", MemberBuilder`) + 1;
 		const names = service.getCompletionsAtPosition(fileName, insideQuotes, {})?.entries.map((entry) => entry.name);
 		expect(names).toEqual(expect.arrayContaining(["name", "age"]));
+		// No setter sets these: a method, a getter and a readonly field.
+		expect(names).not.toEqual(expect.arrayContaining(["greet"]));
+		expect(names).not.toEqual(expect.arrayContaining(["label"]));
+		expect(names).not.toEqual(expect.arrayContaining(["id"]));
 	});
 
 	it("goes to the property declaration on Go to Definition", () => {

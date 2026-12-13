@@ -329,7 +329,7 @@ class UserBuilder extends CeriosAutoBuilder<User>() {
 
 ### Record form vs array form
 
-The **record form** (`{ id: true, ... }`) is exhaustive: add a required property to `User` and this line fails to compile, so runtime validation cannot silently fall behind. A listed field must hold a value: `null` and `undefined` both count as missing. For that reason a required property whose type allows `null` (`middleName: string | null`) is the one kind you may leave out of the record — list it only if `null` should be rejected. Giving it the value `undefined` counts as leaving it out, which allows `middleName: strict ? true : undefined`. The **array form** is validated against your type but not checked for completeness — use it when you need nested dot-notation paths:
+The **record form** (`{ id: true, ... }`) is exhaustive: add a required property to `User` and this line fails to compile, so runtime validation cannot silently fall behind. A listed field must hold a value: `null` and `undefined` both count as missing. For that reason a required property whose type allows `null` (`middleName: string | null`) is the one kind you may leave out of the record — list it only if `null` should be rejected. Giving it the value `undefined` counts as leaving it out, which allows `middleName: strict ? true : undefined`. On a class builder, a getter or a `readonly` field may be left out as well: no setter sets them, and `build()` does not demand them. List a `readonly` field to have the runtime check require it. The **array form** is validated against your type but not checked for completeness — use it when you need nested dot-notation paths:
 
 ```typescript
 super(data, {
@@ -849,15 +849,15 @@ These only show when the code runs:
 Both auto builders share one constructor shape, with the options named by the exported `BuilderInit` type:
 
 ```typescript
-new Builder(data?: Partial<T>, init?: BuilderInit<T, P, Data>)
+new Builder(data?: Partial<T>, init?: BuilderInit<T, P, Data, Settable>)
 
-type BuilderInit<T, P, Data = T> = {
-	requiredFields?: ReadonlyArray<P> | RequiredFieldsRecord<Data>;
+type BuilderInit<T, P, Data = T, Settable = Data> = {
+	requiredFields?: ReadonlyArray<P> | RequiredFieldsRecord<Data, Settable>;
 	validators?: Array<(obj: Partial<Data>) => boolean | string>;
 };
 ```
 
-To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAutoBuilder<User>()` and `BuilderInit<Person, ClassPath<Person>, DataPropertiesOnly<Person>>` for `CeriosClassAutoBuilder(Person)`. The class form takes data properties only, never methods, in both the required fields and the object its validators receive.
+To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAutoBuilder<User>()` and `BuilderInit<Person, ClassPath<Person>, DataPropertiesOnly<Person>, WritableDataProperties<Person>>` for `CeriosClassAutoBuilder(Person)`. The class form takes data properties only, never methods, in both the required fields and the object its validators receive. Its last argument lets the record form leave out a getter or a `readonly` field, which no setter sets; without it the record has to list them.
 
 ### Instance methods
 
@@ -874,7 +874,7 @@ To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAut
 
 ### Helper types
 
-- `BuilderWith<B, S, KeysFrom>` — explicit return types for factories and custom methods of both auto builders; `B` is the builder returned (`this` in instance methods); `S` is the union of keys set, omit for "fully buildable"; `KeysFrom` is the builder class the keys are checked against and suggested from (defaults to `B`, pass the class when `B` is `this`). On a class builder, `S` names data properties and omitting it means every data property.
+- `BuilderWith<B, S, KeysFrom>` — explicit return types for factories and custom methods of both auto builders; `B` is the builder returned (`this` in instance methods); `S` is the union of keys set, omit for "fully buildable"; `KeysFrom` is the builder class the keys are checked against and suggested from (defaults to `B`, pass the class when `B` is `this`). On a class builder, `S` names the data properties a setter can set (not a method, a getter or a `readonly` field), and omitting it means all of them.
 - `BuilderWithout<B, S, KeysFrom>` — explicit return types for custom methods that remove properties; same arguments as `BuilderWith`, with `S` the union of keys removed (required). See [Removing in a custom method](#removing-in-a-custom-method).
 - `MissingRequiredProperties<K>` — the type the build error names when the required properties `K` are not set.
 - `RequiredPropertiesNotSet<Keys, Self, RequiredBrand>` — the type the build error names when `build()` is called on `this` inside a builder's own method; see [Understanding Error Messages](#-understanding-error-messages).
@@ -882,15 +882,16 @@ To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAut
 - `AutoBuilderBase<TBase>` / `ClassAutoBuilderBase<TBase>` — constraint for [base-builder functions](#sharing-custom-methods-the-base-builder-function) sharing logic across derived types. These stay two types, like `AutoBuilderApi` / `ClassAutoBuilderApi` and the other pairs below: they take the type being built rather than a builder, and a class type cannot be told apart from an object type.
 - `BuilderExtension<TBuilder, TShared>` — return type of a base-builder function; keeps the derived builder's setters and statics visible.
 - `BuilderComposerFromFactory<F>` — callback type for nested-builder composition, inferred from a factory of either auto builder.
-- `BuilderInit<T, P, Data>` — the named `{ requiredFields?, validators? }` constructor-options type both auto builders accept: `BuilderInit<T, Path<T>>` for object builders, `BuilderInit<T, ClassPath<T>, DataPropertiesOnly<T>>` for class builders.
+- `BuilderInit<T, P, Data, Settable>` — the named `{ requiredFields?, validators? }` constructor-options type both auto builders accept: `BuilderInit<T, Path<T>>` for object builders, `BuilderInit<T, ClassPath<T>, DataPropertiesOnly<T>, WritableDataProperties<T>>` for class builders.
 - `AutoBuilderConstructor<T>` / `ClassAutoBuilderConstructor<T>` — the abstract constructor type a factory returns; name it when storing or passing a factory result.
 - `AutoBuilderApi<T>` / `ClassAutoBuilderApi<T>` — the build/validate/clone instance API every auto builder exposes, without the generated setters.
 - `AutoSetters<T>` / `ClassAutoSetters<T>` — the generated bare-name setters (one per property; the class variant covers **writable** data properties only — methods, getter-only accessors, and `readonly` fields are excluded).
 - `DataPropertiesOnly<T>` — a class type with its methods stripped; the shape the class builders track and build from.
+- `WritableDataProperties<T>` — the data properties of a class that a setter can set: no methods, getters or `readonly` fields. The keys class builders accept in `BuilderWith`, `BuilderWithout` and the removal methods, and what `build()` checks.
 - `ClassConstructor<T>` — the constructor signature `CeriosClassAutoBuilder(Class)` accepts for a target class without the `construct` option.
 - `ClassAutoBuilderOptions<T>` / `ClassConstructFunction<T>` — the options of `CeriosClassAutoBuilder` and the type of its `construct` function, `(data: Partial<DataPropertiesOnly<T>>) => T`.
 - `BuilderWithProperty<B, T, K>` — the type every generated setter returns, on both auto builders: builder `B` with property `K` set. It shows up in hovers and in the build error; don't write it yourself, use `BuilderWith`.
-- `RequiredFieldsRecord<T>`, `Path<T>`, `ClassPath<T>`, `DeepReadonly<T>`, `OptionalKeys<T>`, `RequiredKeys<T>`, `WritableKeys<T>`.
+- `RequiredFieldsRecord<T, Settable>`, `Path<T>`, `ClassPath<T>`, `DeepReadonly<T>`, `OptionalKeys<T>`, `RequiredKeys<T>`, `WritableKeys<T>`.
 
 The helper types 1.x deprecated were removed in 2.0; [MIGRATION.md](MIGRATION.md#10-removed-helper-types) names the replacement for each one.
 

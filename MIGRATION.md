@@ -51,6 +51,8 @@ These make code written for 1.x fail to compile, with an error at the place to c
 
    A find-and-replace of `ClassBuilderWith` with `BuilderWith` and of `ClassBuilderComposerFromFactory` with `BuilderComposerFromFactory` does it; check the import afterwards, which may now name `BuilderWith` twice. Hovers and build errors name a class builder's setter result `BuilderWithProperty<PersonBuilder, Person, "name">`. Code that looked inside the brand is affected too: the `__classBuilderBrand` property no longer exists, and a conditional type that tests for `InternalBuilderBrand<...>` now matches class builders as well.
 
+   On a class builder, the keys these types and the removal methods accept are the properties a setter can set (`WritableDataProperties<Person>`), the same ones `build()` checks. 1.x also accepted a method, a getter or a `readonly` field in `ClassBuilderWith<B, "id">` and `BuilderWithout`, and a getter or a `readonly` field in `removeRequiredProperty("id")`, which left the builder unable to build. Those now fail to compile: drop the key, since nothing could set it. In the other direction, the record form of `requiredFields` no longer has to list a getter or a `readonly` field; it may still list a `readonly` field to have the runtime check require it.
+
 ### Noticed only at run time
 
 These compile unchanged. Search for them before upgrading (see the [checklist](#before-you-upgrade)).

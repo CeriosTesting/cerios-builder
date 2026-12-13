@@ -68,11 +68,7 @@ export type DataPropertiesOnly<T> = {
  *
  * @internal
  */
-export type SettableKeysOf<B extends BuilderTargetMarker<object>> = B extends {
-	addInstanceValidator(validator: never): unknown;
-}
-	? keyof DataPropertiesOnly<TargetOfMarker<B>>
-	: keyof TargetOfMarker<B>;
+export type SettableKeysOf<B extends BuilderTargetMarker<object>> = keyof CompleteOfMarker<B>;
 
 /**
  * Unique symbol keying the phantom "removed required properties" marker.
@@ -293,7 +289,13 @@ export type WritableKeys<T> = {
  * A listed field counts `null` as missing at runtime, so being forced to list such a property
  * made its legitimate `null` value impossible to build. List it anyway to reject `null`.
  *
+ * A required property that no setter can set may be left out too: on a class builder, a
+ * `readonly` field or a getter. The build gate does not demand those either. List a `readonly`
+ * field to have the runtime check require it, for instance when the class or the seed supplies it.
+ *
  * @template T - The type being built
+ * @template Settable - The properties a setter can set: `T` itself for an object builder,
+ * `WritableDataProperties<T>` for a class builder. Defaults to `T`.
  *
  * @example
  * ```typescript
@@ -303,8 +305,8 @@ export type WritableKeys<T> = {
  */
 // Mapped over the keys of the two-part shape so the result is one plain object type
 // (`{ id: true; middleName?: true }`) rather than an intersection, in hovers and in errors.
-export type RequiredFieldsRecord<T> = {
-	[K in keyof RequiredFieldsShape<T>]: RequiredFieldsShape<T>[K];
+export type RequiredFieldsRecord<T, Settable = T> = {
+	[K in keyof RequiredFieldsShape<T, Settable>]: RequiredFieldsShape<T, Settable>[K];
 };
 
 /**
@@ -312,11 +314,18 @@ export type RequiredFieldsRecord<T> = {
  * required keys whose type allows `null`, which may be.
  * @internal
  */
-type RequiredFieldsShape<T> = {
-	[K in RequiredKeys<T> as null extends T[K] ? never : K]: true;
+type RequiredFieldsShape<T, Settable> = {
+	[K in RequiredKeys<T> as MustBeListed<T, Settable, K> extends true ? K : never]: true;
 } & {
-	[K in RequiredKeys<T> as null extends T[K] ? K : never]?: true;
+	[K in RequiredKeys<T> as MustBeListed<T, Settable, K> extends true ? never : K]?: true;
 };
+
+/**
+ * Whether {@link RequiredFieldsRecord} must list key K: a required key a setter can set, whose
+ * type does not allow `null`.
+ * @internal
+ */
+type MustBeListed<T, Settable, K extends keyof T> = null extends T[K] ? false : K extends keyof Settable ? true : false;
 
 /**
  * Converts a union type into an intersection of its members, by putting the union in
