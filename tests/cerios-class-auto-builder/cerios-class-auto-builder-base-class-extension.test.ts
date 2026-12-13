@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuilderExtension } from "../../src/auto-builder-core";
+import type { BuilderWith, BuilderWithout } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder, ClassAutoBuilderBase } from "../../src/cerios-class-auto-builder";
-import { ClassBuilderWith, ClassBuilderWithout } from "../../src/cerios-class-builder";
 
 abstract class BaseEntity {
 	id!: string;
@@ -44,11 +44,11 @@ class Customer extends BaseEntity {
 // oxlint-disable-next-line typescript/explicit-function-return-type -- the return type names the class declared inside; BuilderExtension is applied in the return statement
 function BaseEntityBuilder<TBuilder extends ClassAutoBuilderBase<BaseEntity>>(Builder: TBuilder) {
 	abstract class EntityBuilder extends Builder {
-		sequentialId(sequence: number): ClassBuilderWith<this, "id"> {
+		sequentialId(sequence: number): BuilderWith<this, "id"> {
 			return this.id(`entity-${sequence}`);
 		}
 
-		createdOn(year: number): ClassBuilderWith<this, "createdAt"> {
+		createdOn(year: number): BuilderWith<this, "createdAt"> {
 			return this.createdAt(new Date(Date.UTC(year, 0, 1)));
 		}
 
@@ -72,7 +72,7 @@ function BaseEntityBuilder<TBuilder extends ClassAutoBuilderBase<BaseEntity>>(Bu
 		}
 
 		// removeRequiredProperty() and clearOptionalProperties() are on the base view too.
-		withoutId(): ClassBuilderWithout<this, "id"> {
+		withoutId(): BuilderWithout<this, "id"> {
 			return this.removeRequiredProperty("id");
 		}
 

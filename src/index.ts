@@ -21,15 +21,10 @@ export type {
 	ClassAutoSetters,
 } from "./cerios-class-auto-builder.js";
 export type {
-	ClassBuilderComposerFromFactory,
-	ClassBuilderWith,
-	ClassBuilderWithout,
-	ClassBuilderWithProperty,
 	ClassConstructFunction,
 	ClassConstructor,
 	ClassPath,
 	DataPropertiesOnly,
-	InternalClassBrand,
 } from "./cerios-class-builder.js";
 export type {
 	DeepReadonly,

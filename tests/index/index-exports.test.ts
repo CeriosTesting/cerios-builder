@@ -7,7 +7,6 @@ import type {
 	ClassAutoBuilderApi,
 	DataPropertiesOnly,
 	InternalBuilderBrand,
-	InternalClassBrand,
 	Path,
 	RequiredFieldsRecord,
 	RequiredKeys,
@@ -56,7 +55,7 @@ describe("public export surface", () => {
 		// accept, so consumers need them to write helper functions that return an
 		// already-complete builder.
 		expectTypeOf(UserBuilder.from({ id: "1", name: "n" })).toExtend<InternalBuilderBrand<User>>();
-		expectTypeOf(PersonBuilder.from(new Person())).toExtend<InternalClassBrand<DataPropertiesOnly<Person>>>();
+		expectTypeOf(PersonBuilder.from(new Person())).toExtend<InternalBuilderBrand<DataPropertiesOnly<Person>>>();
 	});
 
 	it("exports the path types used by setRequiredFields", () => {
@@ -126,7 +125,7 @@ describe("public export surface", () => {
 		expectTypeOf<api.BuilderWithout<UserBuilder, "name">>().toEqualTypeOf<
 			UserBuilder & api.RemovedRequiredProperties<"name">
 		>();
-		expectTypeOf<api.ClassBuilderWithout<PersonBuilder, "name">>().toEqualTypeOf<
+		expectTypeOf<api.BuilderWithout<PersonBuilder, "name">>().toEqualTypeOf<
 			PersonBuilder & api.RemovedRequiredProperties<"name">
 		>();
 	});
@@ -136,7 +135,7 @@ describe("public export surface", () => {
 		// emit must be able to reference it.
 		expectTypeOf(new UserBuilder().name("Alice")).toEqualTypeOf<api.BuilderWithProperty<UserBuilder, User, "name">>();
 		expectTypeOf(new PersonBuilder().name("Alice")).toEqualTypeOf<
-			api.ClassBuilderWithProperty<PersonBuilder, Person, "name">
+			api.BuilderWithProperty<PersonBuilder, Person, "name">
 		>();
 	});
 
@@ -144,6 +143,20 @@ describe("public export surface", () => {
 		expectTypeOf<api.RequiredPropertiesNotSet<"name", UserBuilder, InternalBuilderBrand<User>>>().toEqualTypeOf<
 			api.MissingRequiredProperties<"name">
 		>();
+	});
+
+	it("has one set of helper types: the class-builder variants are gone", () => {
+		// @ts-expect-error - use BuilderWith
+		type With = api.ClassBuilderWith<PersonBuilder, "name">;
+		// @ts-expect-error - use BuilderWithout
+		type Without = api.ClassBuilderWithout<PersonBuilder, "name">;
+		// @ts-expect-error - use BuilderWithProperty
+		type WithProperty = api.ClassBuilderWithProperty<PersonBuilder, Person, "name">;
+		// @ts-expect-error - use BuilderComposerFromFactory
+		type Composer = api.ClassBuilderComposerFromFactory<() => PersonBuilder>;
+		// @ts-expect-error - use InternalBuilderBrand
+		type Brand = api.InternalClassBrand<Person>;
+		expectTypeOf<[With, Without, WithProperty, Composer, Brand]>().not.toBeNever();
 	});
 
 	it("exports the type of CeriosBuilderError's code", () => {

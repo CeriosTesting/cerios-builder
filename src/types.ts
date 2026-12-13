@@ -8,7 +8,7 @@ declare const __target: unique symbol;
 /**
  * Phantom marker carried by every builder, recording the type it builds.
  *
- * This exists so `BuilderWith`/`ClassBuilderWith` can read the target type through an
+ * This exists so `BuilderWith` can read the target type through an
  * *indexed access* (`B[typeof __target]`) rather than a conditional type. Conditional
  * types stay deferred when applied to the polymorphic `this` type, which would make
  * `BuilderWith<this, "name">` unusable inside a builder method; an indexed access
@@ -99,7 +99,7 @@ export interface NoRemovedRequiredProperties {
 
 /**
  * `B` marked as missing the required keys `K`, or plain `B` when `K` is empty. Used by
- * `BuilderWithout` / `ClassBuilderWithout`. The empty case must not add the marker:
+ * `BuilderWithout`. The empty case must not add the marker:
  * `RemovedRequiredProperties<never>` still fails the build gate.
  * @internal
  */

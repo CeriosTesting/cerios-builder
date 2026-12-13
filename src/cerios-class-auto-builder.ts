@@ -13,6 +13,7 @@ import {
 } from "./auto-builder-core";
 import { CeriosBuilderError } from "./builder-error";
 import { registerBuilder } from "./builder-state";
+import type { BuilderWithProperty, InternalBuilderBrand } from "./cerios-builder";
 import {
 	CeriosClassBuilder,
 	initialClassState,
@@ -20,8 +21,6 @@ import {
 	ClassConstructor,
 	ClassPath,
 	DataPropertiesOnly,
-	InternalClassBrand,
-	ClassBuilderWithProperty,
 	WritableDataProperties,
 } from "./cerios-class-builder";
 import { BuilderTargetMarker, IsSingleKey, WritableKeys } from "./types";
@@ -40,11 +39,11 @@ import { BuilderTargetMarker, IsSingleKey, WritableKeys } from "./types";
 type ClassSetterMaps<T extends object, V> = {
 	-readonly [K in keyof NonDistributive<T> as K extends WritableKeys<DataPropertiesOnly<T>>
 		? DirectSetterKey<K>
-		: never]-?: <Self>(this: Self, value: V[K & keyof V]) => ClassBuilderWithProperty<Self, T, K & keyof T>;
+		: never]-?: <Self>(this: Self, value: V[K & keyof V]) => BuilderWithProperty<Self, T, K & keyof T>;
 } & {
 	-readonly [K in keyof NonDistributive<T> as K extends WritableKeys<DataPropertiesOnly<T>>
 		? ReservedSetterName<K>
-		: never]-?: <Self>(this: Self, value: V[K & keyof V]) => ClassBuilderWithProperty<Self, T, K & keyof T>;
+		: never]-?: <Self>(this: Self, value: V[K & keyof V]) => BuilderWithProperty<Self, T, K & keyof T>;
 };
 
 /**
@@ -60,7 +59,7 @@ type ClassSetterMaps<T extends object, V> = {
  *
  * Property names that collide with a builder method (e.g. `build`) get a `Prop`
  * suffix; keys that aren't valid identifiers are set with bracket access.
- * Each setter returns a {@link ClassBuilderWithProperty} so brand tracking accumulates.
+ * Each setter returns a `BuilderWithProperty` so brand tracking accumulates.
  * Ctrl+Click on a setter opens the class field it sets.
  *
  * @template T - The class type being built
@@ -82,7 +81,7 @@ export interface ClassAutoBuilderApi<T extends object>
 		CommonAutoBuilderApi<
 			T,
 			DataPropertiesOnly<T> & object,
-			InternalClassBrand<WritableDataProperties<T>>,
+			InternalBuilderBrand<WritableDataProperties<T>>,
 			ClassPath<T>
 		> {
 	/**
@@ -120,7 +119,7 @@ export interface ClassAutoBuilderApi<T extends object>
 		this: Self,
 		key: K,
 		value: T[K],
-	): IsSingleKey<K> extends true ? ClassBuilderWithProperty<Self, T, K> : Self;
+	): IsSingleKey<K> extends true ? BuilderWithProperty<Self, T, K> : Self;
 }
 
 /**
@@ -139,7 +138,7 @@ export type ClassAutoBuilderConstructor<T extends object> = (abstract new (
 	from<R>(
 		this: abstract new (data?: Partial<DataPropertiesOnly<T>>) => R,
 		instance: T,
-	): R & InternalClassBrand<DataPropertiesOnly<T>>;
+	): R & InternalBuilderBrand<DataPropertiesOnly<T>>;
 };
 
 /**

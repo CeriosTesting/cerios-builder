@@ -56,8 +56,7 @@ type StepKey<T extends object, S extends keyof T | Path<T>> = S extends keyof T
  * methods, use `BuilderWith<this, "key", YourBuilder>`.
  *
  * Supports both root keys ("name") and dot-notation paths ("address.street"); a path counts
- * as setting its root property. Works on a class builder too, with the same result as
- * `ClassBuilderWithProperty`.
+ * as setting its root property. Class builders' setters return this type too.
  *
  * @template B - The builder before the property was set
  * @template T - The type being built
@@ -101,8 +100,7 @@ type BuilderTargetOf<B> =
  * builder and the keys the method sets.
  *
  * Works for both auto builders. On a class builder (`CeriosClassAutoBuilder(Person)`) the keys
- * are its data properties, and leaving them out means every data property, never a method:
- * the same type as `ClassBuilderWith`, which stays available.
+ * are its data properties, and leaving them out means every data property, never a method.
  *
  * Use root keys only. A method that changes a nested value sets its *root* property, so a
  * method updating `meta.note` through `this.meta({ ... })` returns `BuilderWith<this, "meta">`.
@@ -152,7 +150,7 @@ export type BuilderWith<
  * As with `BuilderWith`, start with `this` in an instance method (so everything set earlier in
  * the chain is kept) and end with the builder class, so the keys autocomplete inside the quotes.
  *
- * Works for both auto builders: on a class builder it is the same type as `ClassBuilderWithout`.
+ * Works for both auto builders.
  *
  * @template B - The builder type returned (a concrete builder class, or `this` inside a method)
  * @template S - The keys this method removes

@@ -133,6 +133,11 @@ describe("editor hover on generated setters (TypeScript 6 language service)", ()
 		expect(ts.displayPartsToString(info?.displayParts)).toContain('BuilderWithProperty<UserBuilder, User, "id">');
 	});
 
+	it("shows the same setter return type for a class builder", () => {
+		const info = service.getQuickInfoAtPosition(fileName, positionOf(`name("n")`));
+		expect(ts.displayPartsToString(info?.displayParts)).toContain('BuilderWithProperty<PersonBuilder, Person, "name">');
+	});
+
 	it("shows the readable BuilderWith type for a class builder's custom method", () => {
 		const info = service.getQuickInfoAtPosition(fileName, positionOf("adult().build()"));
 		expect(ts.displayPartsToString(info?.displayParts)).toContain("BuilderWith<");

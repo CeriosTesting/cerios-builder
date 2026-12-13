@@ -2,7 +2,7 @@
 "@cerios/cerios-builder": minor
 ---
 
-Add `BuilderWithout` and `ClassBuilderWithout`, the counterparts of `BuilderWith` / `ClassBuilderWith` for custom methods that remove properties:
+Add `BuilderWithout`, the counterpart of `BuilderWith` for custom methods that remove properties:
 
 ```ts
 class UserBuilder extends CeriosAutoBuilder<User>() {

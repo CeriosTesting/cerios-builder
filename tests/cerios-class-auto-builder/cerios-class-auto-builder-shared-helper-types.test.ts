@@ -2,14 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuildableThis } from "../../src/auto-builder-core";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import {
-	ClassBuilderComposerFromFactory,
-	ClassBuilderWith,
-	ClassBuilderWithout,
-	ClassBuilderWithProperty,
-	InternalClassBrand,
-	WritableDataProperties,
-} from "../../src/cerios-class-builder";
+import { WritableDataProperties } from "../../src/cerios-class-builder";
 import type {
 	BuilderComposerFromFactory,
 	BuilderWith,
@@ -19,8 +12,7 @@ import type {
 } from "../../src/index";
 import { MissingRequiredProperties } from "../../src/types";
 
-// The helper types without the `Class` prefix work on a class builder too, with the same result
-// as their `Class` counterparts, which stay available.
+// One set of helper types serves both auto builders: these are the class-builder cases.
 
 class Person {
 	name!: string;
@@ -74,7 +66,7 @@ class PersonBuilder extends CeriosClassAutoBuilder(Person) {
 	}
 }
 
-type BuildThis<B> = BuildableThis<B, InternalClassBrand<WritableDataProperties<Person>>>;
+type BuildThis<B> = BuildableThis<B, InternalBuilderBrand<WritableDataProperties<Person>>>;
 
 describe("BuilderWith on a class builder", () => {
 	it("types factories and custom methods, in each form", () => {
@@ -99,13 +91,6 @@ describe("BuilderWith on a class builder", () => {
 		// @ts-expect-error - age is not set
 		PersonBuilder.withName().build();
 	});
-
-	it("is interchangeable with ClassBuilderWith", () => {
-		expectTypeOf<BuilderWith<PersonBuilder, "name">>().toExtend<ClassBuilderWith<PersonBuilder, "name">>();
-		expectTypeOf<ClassBuilderWith<PersonBuilder, "name">>().toExtend<BuilderWith<PersonBuilder, "name">>();
-		expectTypeOf<BuilderWith<PersonBuilder>>().toExtend<ClassBuilderWith<PersonBuilder>>();
-		expectTypeOf<ClassBuilderWith<PersonBuilder>>().toExtend<BuilderWith<PersonBuilder>>();
-	});
 });
 
 describe("BuilderWithout on a class builder", () => {
@@ -116,20 +101,11 @@ describe("BuilderWithout on a class builder", () => {
 		expect(without.buildUnsafe().name).toBeUndefined();
 		expect(PersonBuilder.complete().withoutNickname().build().nickname).toBeUndefined();
 	});
-
-	it("is interchangeable with ClassBuilderWithout", () => {
-		expectTypeOf<BuilderWithout<PersonBuilder, "name">>().toEqualTypeOf<ClassBuilderWithout<PersonBuilder, "name">>();
-	});
 });
 
 describe("BuilderWithProperty and BuilderComposerFromFactory on a class builder", () => {
-	it("BuilderWithProperty is interchangeable with ClassBuilderWithProperty", () => {
-		expectTypeOf<BuilderWithProperty<PersonBuilder, Person, "name">>().toExtend<
-			ClassBuilderWithProperty<PersonBuilder, Person, "name">
-		>();
-		expectTypeOf<ClassBuilderWithProperty<PersonBuilder, Person, "name">>().toExtend<
-			BuilderWithProperty<PersonBuilder, Person, "name">
-		>();
+	it("BuilderWithProperty is what a class builder's setter returns", () => {
+		expectTypeOf(PersonBuilder.create().name("n")).toEqualTypeOf<BuilderWithProperty<PersonBuilder, Person, "name">>();
 	});
 
 	it("BuilderComposerFromFactory requires the composer to finish the builder", () => {
@@ -139,14 +115,5 @@ describe("BuilderWithProperty and BuilderComposerFromFactory on a class builder"
 
 		expect(addAge(PersonBuilder.withName()).build().age).toBe(4);
 		expect(leaveAsIs).toBeTypeOf("function");
-		expectTypeOf<BuilderComposerFromFactory<typeof PersonBuilder.withName>>().toExtend<
-			ClassBuilderComposerFromFactory<typeof PersonBuilder.withName>
-		>();
-	});
-});
-
-describe("the class builders' brand", () => {
-	it("is the object builders' brand, which is what lets one set of helper types serve both", () => {
-		expectTypeOf<InternalClassBrand<{ id: string }>>().toEqualTypeOf<InternalBuilderBrand<{ id: string }>>();
 	});
 });

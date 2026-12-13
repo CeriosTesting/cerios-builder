@@ -2,13 +2,9 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuildableThis } from "../../src/auto-builder-core";
 import { CeriosBuilderError } from "../../src/builder-error";
+import type { BuilderWith, BuilderWithout, InternalBuilderBrand } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import {
-	ClassBuilderWith,
-	ClassBuilderWithout,
-	InternalClassBrand,
-	WritableDataProperties,
-} from "../../src/cerios-class-builder";
+import { WritableDataProperties } from "../../src/cerios-class-builder";
 import { MissingRequiredProperties, RemovedRequiredProperties } from "../../src/types";
 
 class Person {
@@ -75,7 +71,7 @@ describe("CeriosClassAutoBuilder - removeOptionalProperty", () => {
 
 describe("CeriosClassAutoBuilder - removeRequiredProperty", () => {
 	// The `this` type the validated build variants demand from a given builder.
-	type BuildThis<B> = BuildableThis<B, InternalClassBrand<WritableDataProperties<Person>>>;
+	type BuildThis<B> = BuildableThis<B, InternalBuilderBrand<WritableDataProperties<Person>>>;
 
 	// Builders are immutable, so every test can fork from the same complete builder.
 	const complete = PersonBuilder.create().name("John").age(30).email("j@x.io");
@@ -122,41 +118,41 @@ describe("CeriosClassAutoBuilder - removeRequiredProperty", () => {
 	});
 });
 
-describe("CeriosClassAutoBuilder - ClassBuilderWithout", () => {
-	type BuildThis<B> = BuildableThis<B, InternalClassBrand<WritableDataProperties<Person>>>;
+describe("CeriosClassAutoBuilder - BuilderWithout", () => {
+	type BuildThis<B> = BuildableThis<B, InternalBuilderBrand<WritableDataProperties<Person>>>;
 
 	class RemovalBuilder extends CeriosClassAutoBuilder(Person) {
 		static create(): RemovalBuilder {
 			return new RemovalBuilder();
 		}
 
-		static createValid(): ClassBuilderWith<RemovalBuilder> {
+		static createValid(): BuilderWith<RemovalBuilder> {
 			return RemovalBuilder.create().name("John").age(30).email("j@x.io").phone("555").address({
 				street: "Main St",
 				city: "Springfield",
 			});
 		}
 
-		withoutName(): ClassBuilderWithout<this, "name", RemovalBuilder> {
+		withoutName(): BuilderWithout<this, "name", RemovalBuilder> {
 			return this.removeRequiredProperty("name");
 		}
 
-		withoutNameAndAge(): ClassBuilderWithout<this, "name" | "age", RemovalBuilder> {
+		withoutNameAndAge(): BuilderWithout<this, "name" | "age", RemovalBuilder> {
 			// Chained inside the class body, where the chain is typed with only the last removal;
 			// the annotation still accepts it and lists both keys to callers.
 			return this.removeRequiredProperty("name").removeRequiredProperty("age");
 		}
 
-		withoutEmail(): ClassBuilderWithout<this, "email", RemovalBuilder> {
+		withoutEmail(): BuilderWithout<this, "email", RemovalBuilder> {
 			return this.removeOptionalProperty("email");
 		}
 
-		withoutNameAndEmail(): ClassBuilderWithout<this, "name" | "email", RemovalBuilder> {
+		withoutNameAndEmail(): BuilderWithout<this, "name" | "email", RemovalBuilder> {
 			return this.removeOptionalProperty("email").removeRequiredProperty("name");
 		}
 
 		// @ts-expect-error - "nickname" is not a property of Person
-		withoutNickname(): ClassBuilderWithout<this, "nickname", RemovalBuilder> {
+		withoutNickname(): BuilderWithout<this, "nickname", RemovalBuilder> {
 			return this;
 		}
 	}
@@ -164,7 +160,7 @@ describe("CeriosClassAutoBuilder - ClassBuilderWithout", () => {
 	const valid = RemovalBuilder.createValid();
 
 	it("describes exactly what removeRequiredProperty returns", () => {
-		expectTypeOf<ClassBuilderWithout<RemovalBuilder, "name">>().toEqualTypeOf<
+		expectTypeOf<BuilderWithout<RemovalBuilder, "name">>().toEqualTypeOf<
 			RemovalBuilder & RemovedRequiredProperties<"name">
 		>();
 		expectTypeOf(valid.withoutName()).toEqualTypeOf(valid.removeRequiredProperty("name"));

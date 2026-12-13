@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
+import type { BuilderComposerFromFactory, BuilderWith } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import { ClassBuilderComposerFromFactory, ClassBuilderWith } from "../../src/cerios-class-builder";
 
 class Person {
 	name!: string;
@@ -47,11 +47,11 @@ class PersonBuilder extends CeriosClassAutoBuilder(Person) {
 		return new PersonBuilder();
 	}
 
-	static createWithDefaults(): ClassBuilderWith<PersonBuilder, "city"> {
+	static createWithDefaults(): BuilderWith<PersonBuilder, "city"> {
 		return PersonBuilder.create().city("Rotterdam");
 	}
 
-	static createComplete(): ClassBuilderWith<PersonBuilder> {
+	static createComplete(): BuilderWith<PersonBuilder> {
 		return PersonBuilder.create().name("Alice").age(30).city("Rotterdam");
 	}
 }
@@ -67,29 +67,25 @@ class TeamBuilder extends CeriosClassAutoBuilder(Team) {
 		return new TeamBuilder();
 	}
 
-	asSquad(): ClassBuilderWith<this, "title"> {
+	asSquad(): BuilderWith<this, "title"> {
 		return this.title("squad");
 	}
 
 	// The three-argument form: properties are looked up on TeamBuilder (so they autocomplete),
 	// and `this` keeps everything set earlier in the chain.
-	asGuild(): ClassBuilderWith<this, "title", TeamBuilder> {
+	asGuild(): BuilderWith<this, "title", TeamBuilder> {
 		return this.title("guild");
 	}
 
-	withLead(fn: ClassBuilderComposerFromFactory<typeof PersonBuilder.create>): ClassBuilderWith<this, "lead"> {
+	withLead(fn: BuilderComposerFromFactory<typeof PersonBuilder.create>): BuilderWith<this, "lead"> {
 		return this.lead(fn(PersonBuilder.create()).build());
 	}
 
-	withLeadDefaults(
-		fn: ClassBuilderComposerFromFactory<typeof PersonBuilder.createWithDefaults>,
-	): ClassBuilderWith<this, "lead"> {
+	withLeadDefaults(fn: BuilderComposerFromFactory<typeof PersonBuilder.createWithDefaults>): BuilderWith<this, "lead"> {
 		return this.lead(fn(PersonBuilder.createWithDefaults()).build());
 	}
 
-	withDefaultLead(
-		fn?: ClassBuilderComposerFromFactory<typeof PersonBuilder.createComplete>,
-	): ClassBuilderWith<this, "lead"> {
+	withDefaultLead(fn?: BuilderComposerFromFactory<typeof PersonBuilder.createComplete>): BuilderWith<this, "lead"> {
 		const builder = PersonBuilder.createComplete();
 		return this.lead(fn ? fn(builder).build() : builder.build());
 	}
@@ -110,7 +106,7 @@ describe("CeriosClassAutoBuilder - nested builder composition", () => {
 		expect(team.lead.describe("Lead:")).toBe("Lead: Alice (30)");
 	});
 
-	it("keeps the chain buildable through ClassBuilderWith<this, Keys, Builder>", () => {
+	it("keeps the chain buildable through BuilderWith<this, Keys, Builder>", () => {
 		const team = TeamBuilder.create()
 			.withLead((b) => b.name("Alice").age(30).city("Rotterdam"))
 			.asGuild()
@@ -175,7 +171,7 @@ describe("CeriosClassAutoBuilder - nested builder composition", () => {
 	});
 });
 
-describe("ClassBuilderWith", () => {
+describe("BuilderWith", () => {
 	it("accumulates across custom methods rather than replacing prior state", () => {
 		const partial = TeamBuilder.create().asSquad();
 

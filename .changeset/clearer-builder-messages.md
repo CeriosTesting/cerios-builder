@@ -12,7 +12,7 @@ Clearer messages in the editor and at run time. Nothing that compiled before sto
 
   The new `RequiredPropertiesNotSet` type is exported. Its documentation explains why this happens and the three ways to fix it. Errors at a normal call site are unchanged (`MissingRequiredProperties<"name" | "role">`).
 
-- **Readable setter type in hovers and errors.** The type every generated setter returns now shows as `BuilderWithProperty<UserBuilder, User, "id">` ("a `UserBuilder` with `id` set") instead of `InternalBuilderStep<...>`. `ClassBuilderWithProperty` is the class-builder equivalent. Both are exported. The former name, `InternalBuilderStep`, is removed in this release (see MIGRATION.md).
+- **Readable setter type in hovers and errors.** The type every generated setter returns now shows as `BuilderWithProperty<UserBuilder, User, "id">` ("a `UserBuilder` with `id` set") instead of `InternalBuilderStep<...>`. Class builders' setters return it too. It is exported. The former name, `InternalBuilderStep`, is removed in this release (see MIGRATION.md).
 
 - **Plain-language documentation** on the build methods and on `MissingRequiredProperties`, which is what hovering them in the editor shows.
 

@@ -41,7 +41,15 @@ These make code written for 1.x fail to compile, with an error at the place to c
 5. **Properties named like the builder's 1.x internal members get setters under their own names.** In 1.x the builder's internal fields and helpers were ordinary members at runtime, so their names were reserved and a property with one of them got a `Prop`-suffixed setter. A 2.0 builder has no internal members, so `snapshot` is set with `snapshot()` instead of `snapshotProp()`, and the same for `instantiate`, `createBuilder`, `instantiateBuilder`, `getClassConstructor`, `validateRequiredFields`, `runValidators`, `assertValid`, `_actual`, `_requiredFields`, `_validators` and `_classConstructor`. TypeScript reports every `<name>Prop()` call that no longer exists; rename it.
 6. **`asymmetricMatch` and `addInstanceValidator` are reserved names.** A property named `asymmetricMatch` (the name Jest, Playwright and Jasmine use to recognise a matcher) or `addInstanceValidator` (a new class-builder method) is now set with `asymmetricMatchProp()` / `addInstanceValidatorProp()`, like a property named after any other builder member.
 7. **Required-field paths stop earlier.** `Path<T>` and `ClassPath<T>`, the types of the array form of `requiredFields` and of `setRequiredFields()`, no longer continue into a built-in value (`Date`, `RegExp`, `Map`, `Set`, `WeakMap`, `WeakSet`, `Promise`, `ArrayBuffer`, `DataView`, typed arrays) or a function, nor back into a type they already passed through, nor deeper than 12 levels. A path such as `"createdAt.getTime"` compiled in 1.x and does not now; it never named a property the builder could check. In exchange a self-referencing type (`interface Category { parent?: Category }`) compiles, where 1.x failed with `TS2589`.
-8. **The class builders' brand is the object builders' brand.** `InternalClassBrand<T>` is now the same type as `InternalBuilderBrand<T>`, which is what lets `BuilderWith` and the other helper types work on class builders. Only code that looks inside the brand is affected: the `__classBuilderBrand` property no longer exists, and a conditional type that tests for `InternalBuilderBrand<...>` now matches class builders too. Use `BuilderWith` instead of reading the brand.
+8. **The `Class` variants of the helper types are removed.** `BuilderWith` and the other helper types work on class builders, so there is one set. Rename, keeping the type arguments as they are:
+
+   | Removed                              | Use                             |
+   | ------------------------------------ | ------------------------------- |
+   | `ClassBuilderWith<B, S, KeysFrom>`   | `BuilderWith<B, S, KeysFrom>`   |
+   | `ClassBuilderComposerFromFactory<F>` | `BuilderComposerFromFactory<F>` |
+   | `InternalClassBrand<T>`              | `InternalBuilderBrand<T>`       |
+
+   A find-and-replace of `ClassBuilderWith` with `BuilderWith` and of `ClassBuilderComposerFromFactory` with `BuilderComposerFromFactory` does it; check the import afterwards, which may now name `BuilderWith` twice. Hovers and build errors name a class builder's setter result `BuilderWithProperty<PersonBuilder, Person, "name">`. Code that looked inside the brand is affected too: the `__classBuilderBrand` property no longer exists, and a conditional type that tests for `InternalBuilderBrand<...>` now matches class builders as well.
 
 ### Noticed only at run time
 
@@ -86,7 +94,7 @@ Each of these fixes a problem, but changes a result that code or a test could ob
 ## New in 2.0
 
 - **`construct`: build any class.** `CeriosClassAutoBuilder(Point, { construct: (data) => new Point(data.x ?? 0, data.y ?? 0) })` builds a class whose constructor does not take one data object: positional parameters, required arguments, an abstract base class. `construct` receives a copy of the values set so far and returns the instance; nothing is assigned afterwards. Types: `ClassAutoBuilderOptions<T>`, `ClassConstructFunction<T>`. See [Making the instance yourself](README.md#making-the-instance-yourself-construct).
-- **One set of helper types.** `BuilderWith`, `BuilderWithout`, `BuilderWithProperty` and `BuilderComposerFromFactory` work on class builders too. On a class builder the keys are its data properties, and `BuilderWith<PersonBuilder>` means every data property. The `Class` names (`ClassBuilderWith`, ...) give the same types and stay, without deprecation. `AutoBuilderBase` / `ClassAutoBuilderBase` and the other pairs that take the type being built rather than a builder stay two types: a class type cannot be told apart from an object type.
+- **One set of helper types.** `BuilderWith`, `BuilderWithout`, `BuilderWithProperty` and `BuilderComposerFromFactory` work on class builders too. On a class builder the keys are its data properties, and `BuilderWith<PersonBuilder>` means every data property. The `Class` variants are removed (breaking change 8). `AutoBuilderBase` / `ClassAutoBuilderBase` and the other pairs that take the type being built rather than a builder stay two types: a class type cannot be told apart from an object type.
 - **`CeriosBuilderError.code`** says what failed: `MISSING_REQUIRED_FIELDS`, `VALIDATION_FAILED`, `INVALID_OPTIONS`, `UNSAFE_PROPERTY_KEY`, `READ_ONLY_ACCESSOR`, `REQUIRED_FIELDS_NOT_CONFIGURED` or `BUILDER_SERIALIZED` (type `CeriosBuilderErrorCode`). The constructor takes an optional fourth argument, `{ code, cause }` (type `CeriosBuilderErrorOptions`).
 - **`addInstanceValidator()`** on class builders: a validator that receives the built instance, so it can call methods and read getters.
 - **`setProperty(key, value)`** on both auto builders, typed like a generated setter: for a symbol key, a property named like a `Prop` setter (`buildProp`), or a key computed in a custom method.
@@ -173,7 +181,7 @@ Methods are excluded from the generated setters and from the required-property c
 
 ## 3. Custom fluent methods
 
-Custom methods carry over unchanged — they are ordinary class methods that delegate to the generated setters. Leave the return type to inference, or use `BuilderWith` if your lint requires explicit return types (it works on class builders since 2.0; `ClassBuilderWith` still works too):
+Custom methods carry over unchanged — they are ordinary class methods that delegate to the generated setters. Leave the return type to inference, or use `BuilderWith` if your lint requires explicit return types (it works on class builders since 2.0, replacing `ClassBuilderWith`):
 
 ```typescript
 class UserBuilder extends CeriosAutoBuilder<User>() {
@@ -350,7 +358,7 @@ The full builder API is inherited by the auto builders — no changes needed for
 - all build variants: `build`, `buildWithoutRuntimeValidation`, `buildWithoutCompileTimeValidation`, `buildUnsafe`, `buildPartial`, `buildFrozen`, `buildDeepFrozen`, `buildSealed`, `buildDeepSealed`
 - `addValidator()`, `addInstanceValidator()` (class builders), `setRequiredFields()`, `removeOptionalProperty()`, `removeRequiredProperty()`, `clearOptionalProperties()`, `clone()`
 - `CeriosBuilderError` with `missingFields` / `validationErrors`
-- nested-builder composition with `BuilderComposerFromFactory` / `ClassBuilderComposerFromFactory`
+- nested-builder composition with `BuilderComposerFromFactory` (on class builders too, replacing `ClassBuilderComposerFromFactory`)
 
 `static from()` gets **better**: `CeriosClassAutoBuilder(...).from(instance)` takes just the instance (the removed `CeriosClassBuilder.from` needed the class constructor as a first argument), and the removed `CeriosBuilder.from()` requirement of a _public_ subclass constructor disappears.
 
@@ -379,9 +387,9 @@ These helper types were deprecated in 1.x and are removed in 2.0. Each one has a
 | `UserBuilder & BuildGate<User>`                            | `BuilderWith<UserBuilder>`                                                    |
 | `RequiredFieldsTemplate<User>`                             | `RequiredFieldsRecord<User>`, or `ReadonlyArray<Path<User>>` for nested paths |
 | `CeriosBrand<T>`, `BuilderType<B>`                         | `BuilderWith` / `BuilderComposerFromFactory`                                  |
-| `ClassBuilderStep`, `ClassBuilderPreset`, `ClassBuildGate` | `BuilderWith` (or `ClassBuilderWith`, the same type)                          |
-| `ClassBuilderComposer`                                     | `BuilderComposerFromFactory` (or `ClassBuilderComposerFromFactory`)           |
+| `ClassBuilderStep`, `ClassBuilderPreset`, `ClassBuildGate` | `BuilderWith`                                                                 |
+| `ClassBuilderComposer`                                     | `BuilderComposerFromFactory`                                                  |
 | `CeriosClassBrand<T>`                                      | `BuilderWith` / `BuilderComposerFromFactory`                                  |
-| `InternalBuilderStep` / `InternalClassBuilderStep`         | `BuilderWithProperty` / `ClassBuilderWithProperty` (the same type)            |
+| `InternalBuilderStep` / `InternalClassBuilderStep`         | `BuilderWithProperty`                                                         |
 
 You never need to write `BuilderWithProperty` yourself: it is the type a generated setter returns, shown in hovers and in the too-early `build()` error ("a `UserBuilder` with `id` set"). Annotate your own methods with `BuilderWith`.

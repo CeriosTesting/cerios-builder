@@ -1,8 +1,9 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuildableThis, RequiredPropertiesNotSet } from "../../src/auto-builder-core";
+import type { BuilderWith, InternalBuilderBrand } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder, ClassAutoSetters } from "../../src/cerios-class-auto-builder";
-import { ClassBuilderWith, InternalClassBrand, WritableDataProperties } from "../../src/cerios-class-builder";
+import { WritableDataProperties } from "../../src/cerios-class-builder";
 import { MissingRequiredProperties } from "../../src/types";
 
 class Person {
@@ -196,7 +197,7 @@ describe("CeriosClassAutoBuilder - compile-time safety", () => {
 				return new TrimmedBuilder();
 			}
 
-			trimmedName(value: string): ClassBuilderWith<this, "name", TrimmedBuilder> {
+			trimmedName(value: string): BuilderWith<this, "name", TrimmedBuilder> {
 				return this.name(value.trim());
 			}
 		}
@@ -204,13 +205,13 @@ describe("CeriosClassAutoBuilder - compile-time safety", () => {
 		expect(TrimmedBuilder.create().trimmedName("  John  ").age(30).build().name).toBe("John");
 	});
 
-	it("allows ClassBuilderWith<this, K1 | K2> for an instance method chaining two setters (issue #10)", () => {
+	it("allows BuilderWith<this, K1 | K2> for an instance method chaining two setters (issue #10)", () => {
 		class LabeledBuilder extends CeriosClassAutoBuilder(Person) {
 			static create(): LabeledBuilder {
 				return new LabeledBuilder();
 			}
 
-			setNameAndAge(name: string, age: number): ClassBuilderWith<this, "name" | "age"> {
+			setNameAndAge(name: string, age: number): BuilderWith<this, "name" | "age"> {
 				return this.name(name).age(age);
 			}
 		}
@@ -255,7 +256,7 @@ describe("CeriosClassAutoBuilder - build() compile error", () => {
 	type IsIdentical<A, B> = (<V>() => V extends A ? 1 : 2) extends <V>() => V extends B ? 1 : 2 ? true : false;
 
 	// The `this` type the validated build variants demand from a given builder.
-	type BuildThis<B> = BuildableThis<B, InternalClassBrand<WritableDataProperties<Person>>>;
+	type BuildThis<B> = BuildableThis<B, InternalBuilderBrand<WritableDataProperties<Person>>>;
 
 	it("names exactly the required data properties that are not set", () => {
 		const nameOnly = PersonBuilder.create().name("John");
@@ -271,7 +272,7 @@ describe("CeriosClassAutoBuilder - build() compile error", () => {
 			// expectTypeOf cannot compare unresolved generic types; this identity check can.
 			const same: IsIdentical<
 				BuildThis<S>,
-				RequiredPropertiesNotSet<"name" | "age", S, InternalClassBrand<WritableDataProperties<Person>>>
+				RequiredPropertiesNotSet<"name" | "age", S, InternalBuilderBrand<WritableDataProperties<Person>>>
 			> = true;
 			expect(same).toBe(true);
 			return builder;

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
+import type { BuilderWith } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import { ClassBuilderWith } from "../../src/cerios-class-builder";
 
 // The README's Limitations section describes each of these. The tests pin what it says, so
 // the documentation and the behaviour cannot drift apart unnoticed.
@@ -46,7 +46,7 @@ class Ticket {
 }
 
 class TicketBuilder extends CeriosClassAutoBuilder(Ticket) {
-	static createWithDefaults(): ClassBuilderWith<TicketBuilder, "status"> {
+	static createWithDefaults(): BuilderWith<TicketBuilder, "status"> {
 		return new TicketBuilder().status("open");
 	}
 }

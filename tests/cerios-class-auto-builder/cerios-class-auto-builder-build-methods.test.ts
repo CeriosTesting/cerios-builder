@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import type { InternalBuilderBrand } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import { DataPropertiesOnly, InternalClassBrand } from "../../src/cerios-class-builder";
+import { DataPropertiesOnly } from "../../src/cerios-class-builder";
 
 class User {
 	id!: string;
@@ -33,7 +34,7 @@ class UserBuilder extends CeriosClassAutoBuilder(User) {
 
 // The intersection with the brand marks all required data properties as set,
 // so the returned builder is buildable (id/name/email are the required ones).
-function complete(): UserBuilder & InternalClassBrand<DataPropertiesOnly<User>> {
+function complete(): UserBuilder & InternalBuilderBrand<DataPropertiesOnly<User>> {
 	return UserBuilder.create().id("1").name("John").email("john@example.com");
 }
 

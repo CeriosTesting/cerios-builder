@@ -12,7 +12,7 @@ import {
 } from "./auto-builder-core";
 import { CeriosBuilderError, ValidatorFailures, runValidatorsAgainst, throwIfInvalid } from "./builder-error";
 import { BuilderState, StoredValidator, forkBuilder, stateOf } from "./builder-state";
-import type { InternalBuilderBrand } from "./cerios-builder";
+import type { BuilderWithProperty, InternalBuilderBrand } from "./cerios-builder";
 import type {
 	BuilderTargetMarker,
 	DataPropertiesOnly,
@@ -24,9 +24,6 @@ import type {
 	RemovedRequiredProperties,
 	RequiredFieldsRecord,
 	RequiredKeys,
-	TargetOfMarker,
-	UnionToIntersection,
-	WithRemovedRequiredProperties,
 	WritableKeys,
 } from "./types";
 
@@ -293,14 +290,6 @@ function assertNotGetterOnly(ctor: ClassConstructor<object>, key: PropertyKey): 
 }
 
 /**
- * Internal brand for class-builder type-state tracking: the object builders' brand, so the
- * helper types (`BuilderWith`, `BuilderWithout`, ...) work on a class builder too.
- * Prefer `BuilderWith` in public APIs.
- * @internal
- */
-export type InternalClassBrand<T> = InternalBuilderBrand<T>;
-
-/**
  * The writable data properties of T: what the gate may demand and what a builder can
  * actually assign. Getter-only accessors surface as `readonly` properties, so this view is
  * what keeps them out of the build gate — a gate demanding a computed property would make
@@ -308,178 +297,6 @@ export type InternalClassBrand<T> = InternalBuilderBrand<T>;
  * @internal
  */
 export type WritableDataProperties<T> = Pick<DataPropertiesOnly<T>, WritableKeys<DataPropertiesOnly<T>>>;
-
-type RootFromPath<P extends string> = P extends `${infer K}.${string}` ? K : P;
-
-type ClassStepKey<T extends object, S extends keyof T | ClassPath<T>> = S extends keyof T
-	? Extract<S, keyof DataPropertiesOnly<T>>
-	: Extract<RootFromPath<S & string>, keyof DataPropertiesOnly<T>>;
-
-/**
- * What a class-builder setter returns: the same builder, now remembering that property `S`
- * is set.
- *
- * You see this in hovers and in build errors - `ClassBuilderWithProperty<PersonBuilder, Person, "name">`
- * reads as "a PersonBuilder with `name` set". Chained setters nest. You don't need to write
- * this type yourself; to annotate your own methods, use `BuilderWith<this, "key", YourBuilder>`.
- *
- * `BuilderWithProperty<B, T, S>` gives the same type for a class builder. This is the one the
- * class setters return, because it checks `S` against the data properties only.
- *
- * Supports both direct data-property keys ("name") and nested paths ("address.city"); a path
- * counts as setting its root property.
- *
- * @template B - The builder before the property was set
- * @template T - The class being built
- * @template S - The property (or path) that was set
- */
-export type ClassBuilderWithProperty<B, T extends object, S extends keyof T | ClassPath<T>> = B &
-	InternalClassBrand<Pick<DataPropertiesOnly<T>, ClassStepKey<T, S>>>;
-
-/**
- * Brands T's data properties one key at a time and intersects the results, matching the shape
- * that chaining single-key `ClassBuilderWithProperty` applications actually produces - rather
- * than one `Pick` over the whole key union. The two are structurally equivalent for concrete
- * types, but not always provably assignable to each other when compared against an unresolved
- * polymorphic `this`, which is what `ClassBuilderWith` is typically instantiated with. Used by
- * `ClassBuilderWith` only - `ClassBuilderWithProperty` keeps the plain single-`Pick` formula
- * above, since code uses it with a still-generic key parameter (`ClassBuilderWithProperty<this, T, K>`)
- * far more often than with an explicit key union, and the plain formula is the one that stays
- * comparable against a deferred `K`.
- * @internal
- */
-type ClassBuilderWithBrand<T extends object, K extends keyof DataPropertiesOnly<T>> = [K] extends [never]
-	? InternalClassBrand<Pick<DataPropertiesOnly<T>, never>>
-	: UnionToIntersection<K extends unknown ? InternalClassBrand<Pick<DataPropertiesOnly<T>, K>> : never>;
-
-/**
- * Extracts the class type built by any class-builder type.
- *
- * Class auto builders (`CeriosClassAutoBuilder(Class)`) declare their instance type as
- * `ClassAutoBuilderApi<T> & ClassAutoSetters<T>`, which is not assignable to the internal
- * `CeriosClassBuilder<T>` (its `protected _actual` only matches when it originates from the
- * same declaration), so they are matched structurally on `buildUnsafe`.
- *
- * @internal
- */
-type ClassBuilderTargetOf<B> =
-	B extends CeriosClassBuilder<infer T>
-		? T
-		: B extends { buildUnsafe(): infer T }
-			? T extends object
-				? T
-				: never
-			: never;
-
-/**
- * The return type of a class-builder factory or custom method. `BuilderWith` works on class
- * builders too and gives the same type; this name is kept so code written for 1.x keeps
- * compiling, and is not deprecated.
- *
- * Expressed in terms of the builder itself: the class type is derived from the builder, so you
- * only name the builder and the data properties the method sets. Class methods are never
- * counted as properties to set.
- *
- * Use root data-property names only. A method that changes a nested value sets its *root*
- * property, so a method updating `address.city` through `this.address(...)` returns
- * `ClassBuilderWith<this, "address">`.
- *
- * In an instance method, add the builder class as a third argument -
- * `ClassBuilderWith<this, "age", PersonBuilder>`. `ClassBuilderWith<this, "age">` describes the
- * same type, but editors cannot list property names for `this`; the class is where they look
- * them up instead, so the data properties autocomplete inside the quotes.
- *
- * @template B - The class-builder type returned (a concrete builder class, or `this` inside a
- * method)
- * @template S - The data properties this method sets. Omit to mean "every data property".
- * @template KeysFrom - The builder class whose data properties `S` is checked against and
- * suggested from. Defaults to `B`; pass the class when `B` is `this`, which `B` must extend.
- *
- * @example
- * ```typescript
- * class PersonBuilder extends CeriosClassAutoBuilder(Person) {
- *   static create(): PersonBuilder { return new PersonBuilder(); }
- *   static createWithDefaults(): ClassBuilderWith<PersonBuilder, "age"> {
- *     return PersonBuilder.create().age(30);
- *   }
- *
- *   asAdult(): ClassBuilderWith<this, "age", PersonBuilder> {
- *     return this.age(18);
- *   }
- * }
- * ```
- */
-export type ClassBuilderWith<
-	B extends KeysFrom,
-	// Constrained on `keyof TargetOfMarker<...>` rather than `keyof DataPropertiesOnly<...>`:
-	// the latter is a key-remapping mapped type, which stays deferred against the
-	// polymorphic `this` type and would reject valid keys in `ClassBuilderWith<this, K>`.
-	// `ClassStepKey` below still narrows the brand payload to data properties only.
-	S extends keyof TargetOfMarker<KeysFrom> = keyof DataPropertiesOnly<TargetOfMarker<B>>,
-	KeysFrom extends BuilderTargetMarker<object> = B,
-> = B & ClassBuilderWithBrand<TargetOfMarker<KeysFrom>, ClassStepKey<TargetOfMarker<KeysFrom>, S>>;
-
-/**
- * The return type of a custom class-builder method that removes data properties - the
- * counterpart of {@link ClassBuilderWith}. `BuilderWithout` works on class builders too and
- * gives the same type; this name is kept for code written for 1.x, and is not deprecated.
- *
- * Use it to annotate a method that wraps `removeRequiredProperty` and/or
- * `removeOptionalProperty`, typically a negative-test helper.
- *
- * List every data property the method removes, required or optional:
- * - A removed **required** property keeps the compile-time-checked build variants (`build()`,
- *   `buildFrozen()`, ...) unavailable on the result, exactly as `removeRequiredProperty` does;
- *   their error lists the removed property. Use `buildUnsafe()` or `buildPartial()` instead.
- * - A removed **optional** property changes nothing at the type level, exactly as
- *   `removeOptionalProperty` does; listing it only documents what the method does.
- *
- * As with `ClassBuilderWith`, start with `this` in an instance method and end with the builder
- * class, so the data properties autocomplete inside the quotes.
- *
- * @template B - The class-builder type returned (a concrete builder class, or `this` inside a
- * method)
- * @template S - The data properties this method removes
- * @template KeysFrom - The builder class whose data properties `S` is checked against and
- * suggested from. Defaults to `B`; pass the class when `B` is `this`, which `B` must extend.
- *
- * @example
- * ```typescript
- * class PersonBuilder extends CeriosClassAutoBuilder(Person) {
- *   withoutName(): ClassBuilderWithout<this, "name", PersonBuilder> {
- *     return this.removeRequiredProperty("name");
- *   }
- * }
- * ```
- */
-export type ClassBuilderWithout<
-	B extends KeysFrom,
-	// Constrained on `keyof TargetOfMarker<...>` for the same reason as `ClassBuilderWith`.
-	S extends keyof TargetOfMarker<KeysFrom>,
-	KeysFrom extends BuilderTargetMarker<object> = B,
-> = WithRemovedRequiredProperties<B, Extract<S, RequiredKeys<DataPropertiesOnly<TargetOfMarker<KeysFrom>>>>>;
-
-type ClassBuilderBaseFromFactoryReturn<R> = R extends (infer B) & InternalClassBrand<unknown> ? B : R;
-
-type ClassBuilderTargetFromFactoryReturn<R> = ClassBuilderTargetOf<ClassBuilderBaseFromFactoryReturn<R>>;
-
-/**
- * Helper type for composition callbacks based on a class-builder factory method.
- * `BuilderComposerFromFactory` works on class builders too; this name is kept for code written
- * for 1.x, and is not deprecated.
- *
- * This infers both the callback input type (including presets/defaults) and the
- * fully-buildable output type directly from the factory return type.
- *
- * @template F - A class-builder factory function type (for example: `typeof MyBuilder.createWithDefaults`)
- */
-export type ClassBuilderComposerFromFactory<F extends (...args: never[]) => unknown> = (
-	builder: ReturnType<F>,
-) => ClassBuilderWithProperty<
-	ClassBuilderBaseFromFactoryReturn<ReturnType<F>>,
-	ClassBuilderTargetFromFactoryReturn<ReturnType<F>>,
-	keyof DataPropertiesOnly<ClassBuilderTargetFromFactoryReturn<ReturnType<F>>>
->;
 
 /**
  * Helper type to represent a path through an object structure for class properties.
@@ -531,7 +348,7 @@ export type ClassPath<T> = PathImpl<T>;
 
 /**
  * Merged declaration giving every `CeriosClassBuilder` the phantom target marker, so
- * `ClassBuilderWith<this, K>` can resolve what the builder builds. Adds no runtime members.
+ * `BuilderWith<this, K>` can resolve what the builder builds. Adds no runtime members.
  */
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging -- phantom type-only marker, no runtime members
 export interface CeriosClassBuilder<T extends object> extends BuilderTargetMarker<T> {}
@@ -573,7 +390,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	setProperty<K extends keyof DataPropertiesOnly<T>>(
 		key: K,
 		value: DataPropertiesOnly<T>[K],
-	): ClassBuilderWithProperty<this, T, K> {
+	): BuilderWithProperty<this, T, K & keyof T> {
 		assertSafeKey(key);
 		const state = classState<T>(this);
 		assertNotGetterOnly(state.classConstructor, key);
@@ -583,7 +400,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 			// not change what this builder builds.
 			[key]: deepClone(value),
 		};
-		return forkBuilder<this, ClassBuilderState<T>>(this, { data }) as ClassBuilderWithProperty<this, T, K>;
+		return forkBuilder<this, ClassBuilderState<T>>(this, { data }) as BuilderWithProperty<this, T, K & keyof T>;
 	}
 
 	/**
@@ -684,7 +501,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @returns The fully built and validated class instance
 	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
-	build<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
+	build<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): T {
 		return instantiate<T>(this, "build");
 	}
 
@@ -693,7 +510,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 *
 	 * @returns The fully built class instance
 	 */
-	buildWithoutRuntimeValidation<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
+	buildWithoutRuntimeValidation<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): T {
 		return instantiate<T>(this);
 	}
 
@@ -733,7 +550,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @returns The frozen class instance
 	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
-	buildFrozen<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): Readonly<T> {
+	buildFrozen<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): Readonly<T> {
 		return Object.freeze(instantiate<T>(this, "buildFrozen"));
 	}
 
@@ -743,7 +560,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @returns The deeply frozen class instance
 	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
-	buildDeepFrozen<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): DeepReadonly<T> {
+	buildDeepFrozen<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): DeepReadonly<T> {
 		return deepHarden(instantiate<T>(this, "buildDeepFrozen"), "freeze") as DeepReadonly<T>;
 	}
 
@@ -753,7 +570,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @returns The sealed class instance
 	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
-	buildSealed<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
+	buildSealed<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): T {
 		return Object.seal(instantiate<T>(this, "buildSealed"));
 	}
 
@@ -763,7 +580,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @returns The deeply sealed class instance
 	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
-	buildDeepSealed<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
+	buildDeepSealed<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): T {
 		return deepHarden(instantiate<T>(this, "buildDeepSealed"), "seal");
 	}
 

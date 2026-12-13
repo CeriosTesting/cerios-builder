@@ -1173,8 +1173,7 @@ export function toRequiredPaths(fields: ReadonlyArray<unknown> | object): Readon
 }
 
 /**
- * The payload of a single-key brand type: `T` for `InternalBuilderBrand<T>`,
- * `P` for `InternalClassBrand<P>`.
+ * The payload of a single-key brand type: `T` for `InternalBuilderBrand<T>`.
  * @internal
  */
 type BrandPayload<RequiredBrand> = RequiredBrand[keyof RequiredBrand];

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import type { BuilderWith } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import { ClassBuilderWith } from "../../src/cerios-class-builder";
 
 class Person {
 	name!: string;
@@ -26,13 +26,13 @@ class PersonBuilder extends CeriosClassAutoBuilder(Person) {
 
 	// The supported replacement for the removed addToArrayProperty helper: a custom
 	// method that rebuilds the array through the root setter.
-	addHobby(hobby: string): ClassBuilderWith<this, "hobbies", PersonBuilder> {
+	addHobby(hobby: string): BuilderWith<this, "hobbies", PersonBuilder> {
 		return this.hobbies([...(this.buildPartial().hobbies ?? []), hobby]);
 	}
 
 	// The supported replacement for the removed setNestedProperty helper: a custom
 	// method that replaces the root data property with an updated whole value.
-	inCity(city: string): ClassBuilderWith<this, "address", PersonBuilder> {
+	inCity(city: string): BuilderWith<this, "address", PersonBuilder> {
 		const address = this.buildPartial().address ?? { street: "", city: "" };
 		return this.address({ ...address, city });
 	}
