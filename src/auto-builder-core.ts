@@ -46,27 +46,10 @@ export const RESERVED_BUILDER_NAMES = [
 	"removeOptionalProperty",
 	"removeRequiredProperty",
 	"clearOptionalProperties",
-	// Property mutator. Protected on the base builders, but still present on the prototype
-	// chain, so the proxy would return the real method instead of a setter.
+	// The method every generated setter calls; public since 2.0.
 	"setProperty",
-	// Internal helpers. Private in TypeScript, ordinary members at runtime.
-	// `createBuilder`, `getClassConstructor` and `instantiate` exist only on
-	// `CeriosClassBuilder`, `snapshot` only on `CeriosBuilder`, but both builders share this
-	// list so the two stay symmetric. Deep clone/freeze/seal are module functions, not
-	// members, so they are deliberately absent.
-	"createBuilder",
-	"instantiateBuilder",
-	"getClassConstructor",
-	"validateRequiredFields",
-	"runValidators",
-	"assertValid",
-	"instantiate",
-	"snapshot",
-	// Backing fields.
-	"_actual",
-	"_requiredFields",
-	"_validators",
-	"_classConstructor",
+	// No internal names: a builder's state lives outside it (`builder-state.ts`) and its
+	// helpers are module functions, so nothing internal is reachable on a builder at runtime.
 	// `Object.prototype`, reachable through the prototype chain on every instance.
 	"constructor",
 	"hasOwnProperty",
@@ -950,12 +933,14 @@ function hardenOwnValues(obj: object, mode: "freeze" | "seal", seen: WeakSet<obj
  * `Map` held in a field is shared between every builder forked from it. That matches how
  * copy-on-write already treats nested data.
  *
+ * The builder's own state is not among those properties: it lives outside the builder (see
+ * `builder-state.ts`), and the caller registers the copy's state.
+ *
  * @param source - The builder being forked. This is the Proxy; `Reflect.*` forwards to the
  * target, and copying descriptors preserves getters and non-enumerable fields.
- * @param internals - The internal fields to overwrite after the carry-over
  * @internal
  */
-export function createBuilderCopy<S extends object>(source: S, internals: Record<string, unknown>): S {
+export function createBuilderCopy<S extends object>(source: S): S {
 	const copy = Object.create(Object.getPrototypeOf(source) as object) as Record<string, unknown>;
 	for (const key of Reflect.ownKeys(source)) {
 		const descriptor = Reflect.getOwnPropertyDescriptor(source, key);
@@ -963,7 +948,6 @@ export function createBuilderCopy<S extends object>(source: S, internals: Record
 			Object.defineProperty(copy, key, descriptor);
 		}
 	}
-	Object.assign(copy, internals);
 	return copy as S;
 }
 

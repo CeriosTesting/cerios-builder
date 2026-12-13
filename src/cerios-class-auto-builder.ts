@@ -7,14 +7,14 @@ import {
 	ReservedSetterName,
 	assertBuilderInit,
 	assertNoRemovedStatic,
-	autoSetterHandler,
-	createBuilderCopy,
 	deepCloneState,
 	throwRemovedConstructorArguments,
 	toRequiredPaths,
 } from "./auto-builder-core";
+import { registerBuilder } from "./builder-state";
 import {
 	CeriosClassBuilder,
+	initialClassState,
 	ClassConstructor,
 	ClassPath,
 	DataPropertiesOnly,
@@ -208,8 +208,7 @@ export type ClassAutoBuilderBase<TBase extends object> = abstract new (
  * Without this, `CeriosClassAutoBuilder(Person) === CeriosClassAutoBuilder(Person)` is
  * false, so `instanceof` silently fails whenever the factory is called twice for the same
  * class, and every call adds a distinct object shape for the engine to track. Caching is
- * only sound because the runtime class captures nothing per call beyond the cache key:
- * `instantiateBuilder` reads `this.getClassConstructor()` rather than the closure.
+ * sound because the runtime class captures nothing per call beyond the cache key.
  *
  * @internal
  */
@@ -267,41 +266,18 @@ export function CeriosClassAutoBuilder<T extends object>(
 			// Required fields and validators are read by name, so the positional order of the
 			// base constructor stays an implementation detail rather than a trap.
 			assertBuilderInit(init);
-			const required = init.requiredFields === undefined ? undefined : new Set(toRequiredPaths(init.requiredFields));
-			// The seed is copied: the caller keeps the object it passed in, and changing it
-			// later must not change what this builder builds.
-			super(classConstructor, deepCloneState(data ?? {}), init.validators, required);
-			// The assertion drives Proxy's generic inference to `this`; without it tsc infers
-			// `object` from the handler and rejects the constructor return type (TS2409).
-			// oxlint-disable-next-line typescript/no-unnecessary-type-assertion
-			return new Proxy(this, autoSetterHandler as ProxyHandler<this>);
-		}
-
-		/**
-		 * Copy-on-write must not go through the subclass constructor. Users write
-		 * `constructor(data?) { super(data, { requiredFields: [...] }) }`, which cannot
-		 * receive the base class's internal 4-argument shape - forwarding it would land the
-		 * class constructor in the data slot and drop the validators and required fields.
-		 * {@link createBuilderCopy} sidesteps user constructors while still carrying the
-		 * subclass's own fields across.
-		 */
-		protected override instantiateBuilder(
-			data: Partial<T>,
-			validators: Array<(obj: Partial<T>) => boolean | string>,
-			requiredFields: ReadonlyArray<ClassPath<T>> | ReadonlySet<string> | undefined,
-		): this {
-			return new Proxy(
-				createBuilderCopy(this, {
-					// Read from the instance, not the captured `classConstructor`, so the
-					// runtime class holds no per-factory-call state and can be memoised.
-					_classConstructor: this.getClassConstructor(),
-					_actual: data,
-					_validators: [...validators],
-					_requiredFields:
-						requiredFields === undefined ? undefined : new Set<string>(requiredFields as Iterable<string>),
-				}),
-				autoSetterHandler,
-			) as this;
+			const state = initialClassState<T>(
+				classConstructor,
+				// The seed is copied: the caller keeps the object it passed in, and changing it
+				// later must not change what this builder builds.
+				deepCloneState(data ?? {}),
+				init.requiredFields === undefined ? undefined : new Set(toRequiredPaths(init.requiredFields)),
+				[...(init.validators ?? [])],
+			);
+			super();
+			// The builder callers see is the setter proxy. Copy-on-write never runs this
+			// constructor again (see `forkBuilder`), and carries the class in the state.
+			return registerBuilder(this, state);
 		}
 	}
 

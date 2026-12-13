@@ -124,13 +124,10 @@ describe("CeriosAutoBuilder - proxy edge cases", () => {
 // while the generated type still advertised a bare setter, so calling one silently ran the
 // wrong method instead of setting the property. They now route through `*Prop`.
 describe("CeriosAutoBuilder - unreserved member-name collisions", () => {
-	const collisions = [
-		"setProperty",
-		"instantiateBuilder",
-		"validateRequiredFields",
-		"runValidators",
-		"hasOwnProperty",
-	] as const;
+	// The builder's former internal members (`instantiateBuilder`, `runValidators`, ...) are
+	// gone since 2.0; properties with those names get bare setters, see
+	// auto-builder-core-freed-names.test.ts.
+	const collisions = ["setProperty", "hasOwnProperty"] as const;
 
 	for (const name of collisions) {
 		it(`sets a property named ${name} through ${name}Prop`, () => {

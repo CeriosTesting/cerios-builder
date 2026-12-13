@@ -11,6 +11,7 @@ import {
 	toRequiredPaths,
 } from "./auto-builder-core";
 import { CeriosBuilderError, ValidatorFailures, runValidatorsAgainst, throwIfInvalid } from "./builder-error";
+import { BuilderState, StoredValidator, forkBuilder, stateOf } from "./builder-state";
 import type {
 	BuilderTargetMarker,
 	DeepReadonly,
@@ -476,248 +477,72 @@ export type ClassPath<T> = PathImpl<T>;
 export interface CeriosClassBuilder<T extends object> extends BuilderTargetMarker<T> {}
 
 /**
- * The runtime base of {@link CeriosClassAutoBuilder}: the state, validation, copy-on-write and
- * build logic of a class builder. Not exported from the package; the generated setters and the
+ * What a class builder holds: the object builder's state plus the class it builds.
+ * @internal
+ */
+export interface ClassBuilderState<T extends object> extends BuilderState<T> {
+	/** The class to instantiate when building. */
+	readonly classConstructor: ClassConstructor<T>;
+}
+
+/**
+ * The runtime base of {@link CeriosClassAutoBuilder}: the validation, copy-on-write and build
+ * logic of a class builder. Not exported from the package; the generated setters and the
  * public API types live in `cerios-class-auto-builder.ts`.
+ *
+ * Holds no state of its own and has no internal members: the state is kept by
+ * `builder-state.ts` and the helpers are module functions, so every name on a builder is either
+ * a public method or free for a generated setter.
  *
  * @internal
  */
 export abstract class CeriosClassBuilder<T extends object> {
 	/**
-	 * The class constructor to instantiate when building.
-	 * @private
-	 */
-	private readonly _classConstructor: ClassConstructor<T>;
-
-	/**
-	 * The current partial state of the object being built.
-	 * @private
-	 */
-	protected readonly _actual: Partial<T>;
-
-	/**
-	 * Custom validators that run during build.
-	 * @private
-	 */
-	private _validators: Array<(obj: Partial<T>) => boolean | string> = [];
-
-	/**
-	 * Instance-level required fields that can be populated dynamically.
-	 * This allows adding required fields at runtime via the setRequiredFields method.
-	 * `undefined` until required fields are configured, which `clearOptionalProperties()` tells
-	 * apart from an empty list.
-	 * @private
-	 */
-	private _requiredFields: Set<string> | undefined;
-
-	/**
-	 * Creates a new class builder instance.
-	 * @param classConstructor - The class constructor to use for building
-	 * @param data - Optional initial data
-	 * @param _validators - Optional array of validators to preserve across instances
-	 * @param _requiredFields - Optional required fields to preserve across instances
-	 */
-	protected constructor(
-		classConstructor: ClassConstructor<T>,
-		data: Partial<T> = {},
-		_validators?: Array<(obj: Partial<T>) => boolean | string>,
-		_requiredFields?: ReadonlySet<string>,
-	) {
-		// Seed data bypasses `setProperty`, so it needs the same getter-only guard here.
-		for (const key of Object.keys(data)) {
-			assertNotGetterOnly(classConstructor, key);
-		}
-		this._classConstructor = classConstructor;
-		this._actual = data;
-		if (_validators) {
-			this._validators = [..._validators];
-		}
-		// Always an own property, also when undefined, like the other internal fields.
-		this._requiredFields = _requiredFields === undefined ? undefined : new Set(_requiredFields);
-	}
-
-	/**
-	 * Gets the class constructor for this builder.
+	 * Sets one data property; every generated setter calls this.
 	 *
-	 * Protected rather than private so `instantiateBuilder` overrides can read it from the
-	 * instance instead of capturing it, which is what lets the class auto builder's runtime
-	 * class hold no per-factory-call state.
+	 * @param key - The data property to set
+	 * @param value - Its value, copied on the way in
+	 * @returns A new builder with the property set
+	 * @throws {CeriosBuilderError} If the key is `__proto__` or a getter-only accessor
 	 */
-	protected getClassConstructor(): ClassConstructor<T> {
-		return this._classConstructor;
-	}
-
-	/**
-	 * Creates a new instance of the builder with updated data.
-	 * Subclasses can override this to return the correct subclass type.
-	 * @private
-	 */
-	private createBuilder(data: Partial<T>): this {
-		return this.instantiateBuilder(data, this._validators, this._requiredFields);
-	}
-
-	/**
-	 * Runs the required-fields check and the validators, throwing on the first failure.
-	 *
-	 * Shared by all six validating build variants, so the thrown error names the method the
-	 * caller invoked.
-	 *
-	 * @param methodName - The build variant being run, used in the error message
-	 * @param missing - The required fields that are missing
-	 * @param missingCause - The error that explains the missing fields, if any
-	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
-	 */
-	private assertValid(
-		methodName: string,
-		missing: ReadonlyArray<string>,
-		missingCause?: { readonly error: unknown },
-	): void {
-		throwIfInvalid(methodName, missing, () => this.runValidators(), missingCause);
-	}
-
-	/**
-	 * Instantiates the target class from the current state. Only the build variants that
-	 * validate pass their name, and get every runtime check, in this order: the required
-	 * fields, the validators, then the instance validators on the finished instance (before a
-	 * frozen or sealed variant hardens it).
-	 *
-	 * A required field the builder did not set may still be supplied by the class, through a
-	 * field initializer or its constructor. Such a field is looked up on the instance before
-	 * it is reported as missing, so in that case only the class is constructed before the
-	 * checks. If the constructor throws then, the missing fields are reported with its error
-	 * as the cause: a constructor that cannot cope with absent data is the likely reason.
-	 *
-	 * @param validatedBy - The validating build variant being run, used in error messages
-	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
-	 */
-	private instantiate(validatedBy?: string): T {
-		const ctor = this.getClassConstructor();
-		if (validatedBy === undefined) {
-			return constructTarget(ctor, this._actual);
-		}
-
-		const notSetOnBuilder = this.validateRequiredFields();
-		let instance: T;
-		if (notSetOnBuilder.length === 0) {
-			this.assertValid(validatedBy, []);
-			instance = constructTarget(ctor, this._actual);
-		} else {
-			try {
-				instance = constructTarget(ctor, this._actual);
-			} catch (error) {
-				this.assertValid(validatedBy, notSetOnBuilder, { error });
-				throw error;
-			}
-			this.assertValid(validatedBy, findMissingRequiredFields(instance, notSetOnBuilder));
-		}
-
-		if (this._validators.some((validator) => INSTANCE_VALIDATORS.has(validator))) {
-			throwIfInvalid(validatedBy, [], () =>
-				runValidatorsAgainst(this._validators, instance, (validator) => !INSTANCE_VALIDATORS.has(validator)),
-			);
-		}
-		return instance;
-	}
-
-	/**
-	 * The single construction seam used by every copy-on-write method. The class auto builder
-	 * builds the copy without invoking a constructor at all: users write `constructor(data?)`,
-	 * which would drop the required fields and validators.
-	 *
-	 * @param data - The state for the new builder
-	 * @param validators - Validators to carry over
-	 * @param requiredFields - Required fields to carry over
-	 * @returns A new builder instance of the same concrete type
-	 */
-	protected abstract instantiateBuilder(
-		data: Partial<T>,
-		validators: Array<(obj: Partial<T>) => boolean | string>,
-		requiredFields: ReadonlyArray<ClassPath<T>> | ReadonlySet<string> | undefined,
-	): this;
-
-	/**
-	 * Sets a property value and returns a new builder instance with updated type state.
-	 * @template K - The property key being set
-	 * @param key - The property key to set
-	 * @param value - The value to assign to the property
-	 * @returns A new builder instance with the property set
-	 * @protected
-	 */
-	protected setProperty<K extends keyof DataPropertiesOnly<T>>(
+	setProperty<K extends keyof DataPropertiesOnly<T>>(
 		key: K,
 		value: DataPropertiesOnly<T>[K],
-	): ClassBuilderWithProperty<this, T, K>;
-	/**
-	 * Fallback overload for generic subclass scenarios where TypeScript cannot
-	 * resolve `keyof DataPropertiesOnly<T>` from a literal key.
-	 * This keeps fluent APIs ergonomic in shared generic base builders.
-	 * @protected
-	 */
-	protected setProperty<K extends keyof T & string>(key: K, value: T[K]): ClassBuilderWithProperty<this, T, K>;
-	protected setProperty<K extends keyof DataPropertiesOnly<T>>(
-		key: K,
-		value: DataPropertiesOnly<T>[K],
-	): ClassBuilderWithProperty<this, T, K>;
-	protected setProperty<K extends keyof T & string>(key: K, value: T[K]): ClassBuilderWithProperty<this, T, K> {
+	): ClassBuilderWithProperty<this, T, K> {
 		assertSafeKey(key);
-		assertNotGetterOnly(this.getClassConstructor(), key);
-		const newBuilder = this.createBuilder({
-			...this._actual,
+		const state = classState<T>(this);
+		assertNotGetterOnly(state.classConstructor, key);
+		const data = {
+			...state.data,
 			// Copied on the way in: the caller keeps the original, and changing it later must
 			// not change what this builder builds.
 			[key]: deepClone(value),
-		});
-		return newBuilder as ClassBuilderWithProperty<this, T, K>;
+		};
+		return forkBuilder<this, ClassBuilderState<T>>(this, { data }) as ClassBuilderWithProperty<this, T, K>;
 	}
 
 	/**
-	 * Sets the required fields for this builder instance.
-	 * This allows you to dynamically define which fields are required.
+	 * Sets the runtime-validated required field paths. Copy-on-write, like every method here.
 	 *
-	 * @param fields - Array of dot-notation paths to required fields
-	 * @returns The builder instance for chaining
-	 *
-	 * @example
-	 * ```typescript
-	 * const builder = PersonBuilder.create()
-	 *   .setRequiredFields(['name', 'age'])
-	 *   .setProperty('name', 'John')
-	 *   .setProperty('age', 30)
-	 *   .buildWithoutCompileTimeValidation();
-	 * ```
+	 * @param fields - Dot-notation paths, or an exhaustive {@link RequiredFieldsRecord}
+	 * @returns A new builder with these required fields
 	 */
 	setRequiredFields(fields: ReadonlyArray<ClassPath<T>> | RequiredFieldsRecord<DataPropertiesOnly<T>>): this {
-		return this.instantiateBuilder(this._actual, this._validators, new Set(toRequiredPaths(fields)));
+		return forkBuilder<this, ClassBuilderState<T>>(this, { requiredFields: new Set<string>(toRequiredPaths(fields)) });
 	}
 
 	/**
-	 * Validates that all configured required fields have been set.
-	 * @private
-	 */
-	private validateRequiredFields(): string[] {
-		return findMissingRequiredFields(this._actual, [...(this._requiredFields ?? [])]);
-	}
-
-	/**
-	 * Adds a custom validator function that will be executed during build.
-	 * Validators can return true for valid, false for invalid, or a string error message.
-	 * Multiple validators can be added and all will be checked.
+	 * Adds a custom validator that runs during build, before the class is instantiated. It
+	 * receives the collected values and returns `true` when valid, `false` or an error message
+	 * when not; a validator that throws counts as failed.
 	 *
-	 * @param validator - Function that validates the partial object
-	 * @returns The builder instance for chaining
-	 *
-	 * @example
-	 * ```typescript
-	 * const builder = PersonBuilder.create()
-	 *   .addValidator(obj => obj.age ? obj.age >= 18 : 'Age must be 18 or older')
-	 *   .addValidator(obj => obj.email?.includes('@') || 'Invalid email format')
-	 *   .setProperty('age', 20)
-	 *   .setProperty('email', 'user@example.com')
-	 *   .build();
-	 * ```
+	 * @param validator - Function that validates the collected values
+	 * @returns A new builder with the validator added
 	 */
-	addValidator(validator: (obj: Partial<T>) => boolean | string): this {
-		return this.instantiateBuilder(this._actual, [...this._validators, validator], this._requiredFields);
+	addValidator(validator: StoredValidator<T>): this {
+		return forkBuilder<this, ClassBuilderState<T>>(this, {
+			validators: [...classState<T>(this).validators, validator],
+		});
 	}
 
 	/**
@@ -726,81 +551,36 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * A validator added with `addValidator()` runs before the class is instantiated and
 	 * receives the values collected so far, so it cannot call a method, read a getter, or see
 	 * anything the constructor derives. This one runs afterwards, on the instance the build
-	 * method is about to return.
-	 *
-	 * It returns the same as an `addValidator()` validator: `true` when valid, `false` or an
-	 * error message when not. It runs in the build variants that validate at runtime
-	 * (`build()`, `buildWithoutCompileTimeValidation()`, and the frozen and sealed variants),
-	 * after the required-field check and the `addValidator()` validators have passed. It does
-	 * not run in `buildUnsafe()`, `buildWithoutRuntimeValidation()` or `buildPartial()`.
+	 * method is about to return, in the build variants that validate at runtime, after the
+	 * required-field check and the `addValidator()` validators have passed.
 	 *
 	 * @param validator - Function that validates the built instance
-	 * @returns The builder instance for chaining
+	 * @returns A new builder with the validator added
 	 * @throws {CeriosBuilderError} From the build method, if the validator does not return `true`
-	 *
-	 * @example
-	 * ```typescript
-	 * const order = OrderBuilder.create()
-	 *   .addInstanceValidator(order => order.total >= 0 || 'Total must not be negative')
-	 *   .lines([{ price: 10 }])
-	 *   .discount(5)
-	 *   .build();
-	 * ```
 	 */
 	addInstanceValidator(validator: (instance: T) => boolean | string): this {
 		// Kept in the same list as the `addValidator()` validators, behind a wrapper that is
-		// marked as running on the instance. A list of its own would have to be passed through
-		// `instantiateBuilder`, whose signature the class auto builder overrides. The wrapper is new on every call, so the caller's own
-		// function is never marked and can still be passed to `addValidator()` as well.
+		// marked as running on the instance. The wrapper is new on every call, so the caller's
+		// own function is never marked and can still be passed to `addValidator()` as well.
 		const onInstance = (instance: Partial<T>): boolean | string => validator(instance as T);
 		// The failure message names the validator ("Validator #0 (isAdult) returned false").
 		Object.defineProperty(onInstance, "name", { value: validator.name, configurable: true });
 		INSTANCE_VALIDATORS.add(onInstance);
-		return this.instantiateBuilder(this._actual, [...this._validators, onInstance], this._requiredFields);
+		return forkBuilder<this, ClassBuilderState<T>>(this, {
+			validators: [...classState<T>(this).validators, onInstance],
+		});
 	}
 
 	/**
-	 * Runs all custom validators and returns any error messages.
-	 * @private
-	 */
-	private runValidators(): ValidatorFailures {
-		// The instance validators wait for the instance; see `instantiate`.
-		const onInstance = (validator: (obj: Partial<T>) => boolean | string): boolean =>
-			INSTANCE_VALIDATORS.has(validator);
-		if (this._validators.every(onInstance)) {
-			return runValidatorsAgainst(this._validators, this._actual, onInstance);
-		}
-		// A copy, not the live state: a validator that changes what it is given (sorting an
-		// array in place is enough) must not change the builder.
-		return runValidatorsAgainst(this._validators, deepCloneState(this._actual), onInstance);
-	}
-
-	/**
-	 * Removes an optional property from the builder.
-	 * Only works with optional data properties (those that can be undefined).
-	 * Methods are automatically excluded.
+	 * Removes an optional data property from the builder.
 	 *
-	 * @template K - The optional property key to remove
-	 * @param key - The property key to remove
-	 * @returns A new builder instance without the specified property
-	 *
-	 * @example
-	 * ```typescript
-	 * class Person {
-	 *   name!: string;
-	 *   email?: string;
-	 * }
-	 * const builder = PersonBuilder.create()
-	 *   .setProperty('name', 'John')
-	 *   .setProperty('email', 'john@example.com')
-	 *   .removeOptionalProperty('email');
-	 * // Email is now removed from the builder
-	 * ```
+	 * @param key - The optional property to remove
+	 * @returns A new builder without the property
 	 */
 	removeOptionalProperty<K extends OptionalKeys<DataPropertiesOnly<T>>>(key: K): this {
-		const newData = { ...this._actual };
-		delete newData[key as keyof T];
-		return this.createBuilder(newData);
+		const data = { ...classState<T>(this).data };
+		delete data[key as keyof T];
+		return forkBuilder<this, ClassBuilderState<T>>(this, { data });
 	}
 
 	/**
@@ -809,204 +589,215 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 *
 	 * The returned builder can no longer use the compile-time-validated build variants
 	 * (`build()`, `buildFrozen()`, ...); use `buildUnsafe()` or `buildPartial()` instead.
-	 * Setting the property again on the returned builder does not lift that restriction -
-	 * build from the builder you had before the removal instead.
 	 *
-	 * @template K - The required property key to remove
-	 * @param key - The property key to remove
-	 * @returns A new builder instance without the specified property
-	 *
-	 * @example
-	 * ```typescript
-	 * const withoutName = PersonBuilder.create()
-	 *   .setProperty('name', 'John')
-	 *   .setProperty('age', 30)
-	 *   .removeRequiredProperty('name')
-	 *   .buildUnsafe();
-	 * ```
+	 * @param key - The required property to remove
+	 * @returns A new builder without the property
 	 */
 	removeRequiredProperty<K extends RequiredKeys<DataPropertiesOnly<T>>>(key: K): this & RemovedRequiredProperties<K> {
-		const newData = { ...this._actual };
-		delete newData[key as keyof T];
-		return this.createBuilder(newData);
+		const data = { ...classState<T>(this).data };
+		delete data[key as keyof T];
+		return forkBuilder<this, ClassBuilderState<T>>(this, { data });
 	}
 
 	/**
-	 * Removes every data property that is not one of the builder's runtime required fields -
-	 * the fields passed to the constructor or to `setRequiredFields()`. A nested required path
-	 * keeps its whole root property.
+	 * Removes every data property that is not one of the builder's runtime required fields. A
+	 * nested required path keeps its whole root property.
 	 *
-	 * "Required" here means that list, not the type: types do not exist at runtime, so without
-	 * configured required fields every property is removed. The compile-time check cannot see
-	 * the clearing, so `build()` still compiles on the returned builder.
-	 *
-	 * @returns A new builder instance holding only the configured required fields
-	 *
-	 * @example
-	 * ```typescript
-	 * class Person {
-	 *   name!: string;      // required
-	 *   age!: number;       // required
-	 *   email?: string;     // optional
-	 *   phone?: string;     // optional
-	 * }
-	 * // requiredFields: { name: true, age: true }
-	 * const builder = PersonBuilder.create()
-	 *   .name('John')
-	 *   .age(30)
-	 *   .email('john@example.com')
-	 *   .phone('555-1234')
-	 *   .clearOptionalProperties();
-	 * // Only name and age are preserved, email and phone are cleared
-	 * ```
+	 * @returns A new builder holding only the configured required fields
+	 * @throws {CeriosBuilderError} with code `REQUIRED_FIELDS_NOT_CONFIGURED` when the builder has
+	 * no configured required fields
 	 */
 	clearOptionalProperties(): this {
+		const state = classState<T>(this);
 		// Keep only properties in the required list; a nested path keeps its root object.
-		return this.createBuilder(pickRequiredRoots(this._actual, this._requiredFields));
+		return forkBuilder<this, ClassBuilderState<T>>(this, { data: pickRequiredRoots(state.data, state.requiredFields) });
 	}
 
 	/**
-	 * Builds the final class instance with compile-time and runtime validation.
-	 * - Compile-time: TypeScript enforces all data properties are set
-	 * - Runtime: Validates required fields and custom validators
+	 * Builds the class instance with compile-time and runtime validation.
 	 *
 	 * @returns The fully built and validated class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
 	build<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
-		const builder = asClassBuilder<T>(this);
-		const instance = builder.instantiate("build");
-		return instance;
+		return instantiate<T>(this, "build");
 	}
 
 	/**
-	 * Builds the final class instance with only compile-time validation, skipping runtime checks.
-	 * Use this when you want TypeScript safety but need to skip runtime validation for performance.
-	 *
-	 * - Compile-time: TypeScript enforces all data properties are set
-	 * - Runtime: No validation
+	 * Builds the class instance with only compile-time validation, skipping runtime checks.
 	 *
 	 * @returns The fully built class instance
 	 */
 	buildWithoutRuntimeValidation<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
-		const instance = asClassBuilder<T>(this).instantiate();
-		return instance;
+		return instantiate<T>(this);
 	}
 
 	/**
-	 * Builds the final class instance with only runtime validation, skipping compile-time checks.
-	 * Use this when building from external data where compile-time checks aren't possible.
-	 *
-	 * - Compile-time: No TypeScript enforcement
-	 * - Runtime: Validates required fields and custom validators
+	 * Builds the class instance with only runtime validation, skipping compile-time checks.
 	 *
 	 * @returns The fully built class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
 	buildWithoutCompileTimeValidation(): T {
-		const instance = this.instantiate("buildWithoutCompileTimeValidation");
-		return instance;
+		return instantiate<T>(this, "buildWithoutCompileTimeValidation");
 	}
 
 	/**
 	 * Builds the class instance without any validation.
-	 * Use only when you're certain the object is valid.
 	 *
 	 * @returns The built class instance (may be incomplete)
 	 */
 	buildUnsafe(): T {
-		const instance = this.instantiate();
-		return instance;
+		return instantiate<T>(this);
 	}
 
 	/**
 	 * Builds a partial object (may not have all required fields).
 	 *
-	 * @returns The partially built object
+	 * @returns A copy of the values set so far
 	 */
 	buildPartial(): Partial<T> {
 		// Deep-copied, not returned live: a shallow spread still let a caller reach into a
 		// nested object and mutate the builder through it.
-		return deepCloneState(this._actual);
+		return deepCloneState(classState<T>(this).data);
 	}
 
 	/**
-	 * Builds and freezes the class instance (shallow freeze).
+	 * Builds and shallowly freezes the class instance.
 	 *
 	 * @returns The frozen class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
 	buildFrozen<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): Readonly<T> {
-		const builder = asClassBuilder<T>(this);
-		const instance = builder.instantiate("buildFrozen");
-		return Object.freeze(instance);
+		return Object.freeze(instantiate<T>(this, "buildFrozen"));
 	}
 
 	/**
 	 * Builds and deeply freezes the class instance.
 	 *
 	 * @returns The deeply frozen class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
 	buildDeepFrozen<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): DeepReadonly<T> {
-		const builder = asClassBuilder<T>(this);
-		const instance = builder.instantiate("buildDeepFrozen");
-		return deepHarden(instance, "freeze") as DeepReadonly<T>;
+		return deepHarden(instantiate<T>(this, "buildDeepFrozen"), "freeze") as DeepReadonly<T>;
 	}
 
 	/**
-	 * Builds and seals the class instance (shallow freeze).
+	 * Builds and shallowly seals the class instance.
 	 *
 	 * @returns The sealed class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
 	buildSealed<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
-		const builder = asClassBuilder<T>(this);
-		const instance = builder.instantiate("buildSealed");
-		return Object.seal(instance);
+		return Object.seal(instantiate<T>(this, "buildSealed"));
 	}
 
 	/**
 	 * Builds and deeply seals the class instance.
 	 *
 	 * @returns The deeply sealed class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
 	buildDeepSealed<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
-		const builder = asClassBuilder<T>(this);
-		const instance = builder.instantiate("buildDeepSealed");
-		return deepHarden(instance, "seal");
+		return deepHarden(instantiate<T>(this, "buildDeepSealed"), "seal");
 	}
 
 	/**
-	 * Creates a clone of the current builder instance.
-	 * The clone has the same state but is independent - changes to one won't affect the other.
+	 * Creates an independent copy of the builder.
 	 *
-	 * @returns A new builder instance with the same state
-	 *
-	 * @example
-	 * ```typescript
-	 * const builder1 = PersonBuilder.create().setProperty('name', 'John');
-	 * const builder2 = builder1.clone();
-	 * // builder2 is independent of builder1
-	 * ```
+	 * @returns A new builder with the same state
 	 */
 	clone(): this {
-		const clonedData = deepCloneState(this._actual);
-		return this.createBuilder(clonedData);
+		return forkBuilder<this, ClassBuilderState<T>>(this, { data: deepCloneState(classState<T>(this).data) });
 	}
 }
 
 /**
- * Recovers the builder inside a validated build variant.
- *
- * Those variants type their `this` parameter as {@link BuildableThis} - the receiver when
- * buildable, otherwise the error type - which hides the class members from the method body.
- * The runtime value is always the builder itself. A module-level function rather than a
- * method: every runtime member of the builder has to be reserved for the auto builders.
- *
+ * The state of a class builder. Takes `unknown` because the validated build variants type
+ * their `this` as {@link BuildableThis}, which hides the class members.
  * @internal
  */
-function asClassBuilder<T extends object>(receiver: unknown): CeriosClassBuilder<T> {
-	return receiver as CeriosClassBuilder<T>;
+function classState<T extends object>(builder: unknown): ClassBuilderState<T> {
+	return stateOf<ClassBuilderState<T>>(builder);
+}
+
+/**
+ * Validates the seed data a class builder is constructed with and returns its initial state.
+ * Seed data bypasses `setProperty`, so it needs the same getter-only guard here.
+ * @internal
+ */
+export function initialClassState<T extends object>(
+	classConstructor: ClassConstructor<T>,
+	data: Partial<T>,
+	requiredFields: ReadonlySet<string> | undefined,
+	validators: ReadonlyArray<StoredValidator<T>>,
+): ClassBuilderState<T> {
+	for (const key of Object.keys(data)) {
+		assertNotGetterOnly(classConstructor, key);
+	}
+	return { classConstructor, data, requiredFields, validators };
+}
+
+/**
+ * Runs all custom validators except the instance validators, and returns any error messages.
+ * @internal
+ */
+function runValidators<T extends object>(state: ClassBuilderState<T>): ValidatorFailures {
+	// The instance validators wait for the instance; see `instantiate`.
+	const onInstance = (validator: StoredValidator<T>): boolean => INSTANCE_VALIDATORS.has(validator);
+	if (state.validators.every(onInstance)) {
+		return runValidatorsAgainst(state.validators, state.data, onInstance);
+	}
+	// A copy, not the live state: a validator that changes what it is given (sorting an
+	// array in place is enough) must not change the builder.
+	return runValidatorsAgainst(state.validators, deepCloneState(state.data), onInstance);
+}
+
+/**
+ * Instantiates the target class from the builder's state. Only the build variants that
+ * validate pass their name, and get every runtime check, in this order: the required fields,
+ * the validators, then the instance validators on the finished instance (before a frozen or
+ * sealed variant hardens it).
+ *
+ * A required field the builder did not set may still be supplied by the class, through a field
+ * initializer or its constructor. Such a field is looked up on the instance before it is
+ * reported as missing, so in that case only the class is constructed before the checks. If the
+ * constructor throws then, the missing fields are reported with its error as the cause: a
+ * constructor that cannot cope with absent data is the likely reason.
+ *
+ * @param builder - The builder being built
+ * @param validatedBy - The validating build variant being run, used in error messages
+ * @throws {CeriosBuilderError} If a required field is missing or a validator fails
+ * @internal
+ */
+function instantiate<T extends object>(builder: unknown, validatedBy?: string): T {
+	const state = classState<T>(builder);
+	if (validatedBy === undefined) {
+		return constructTarget(state.classConstructor, state.data);
+	}
+
+	const assertValid = (missing: ReadonlyArray<string>, missingCause?: { readonly error: unknown }): void =>
+		throwIfInvalid(validatedBy, missing, () => runValidators(state), missingCause);
+
+	const notSetOnBuilder = findMissingRequiredFields(state.data, [...(state.requiredFields ?? [])]);
+	let instance: T;
+	if (notSetOnBuilder.length === 0) {
+		assertValid([]);
+		instance = constructTarget(state.classConstructor, state.data);
+	} else {
+		try {
+			instance = constructTarget(state.classConstructor, state.data);
+		} catch (error) {
+			assertValid(notSetOnBuilder, { error });
+			throw error;
+		}
+		assertValid(findMissingRequiredFields(instance, notSetOnBuilder));
+	}
+
+	if (state.validators.some((validator) => INSTANCE_VALIDATORS.has(validator))) {
+		throwIfInvalid(validatedBy, [], () =>
+			runValidatorsAgainst(state.validators, instance, (validator) => !INSTANCE_VALIDATORS.has(validator)),
+		);
+	}
+	return instance;
 }

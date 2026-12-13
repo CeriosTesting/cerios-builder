@@ -149,14 +149,10 @@ describe("CeriosClassAutoBuilder - proxy edge cases", () => {
 // wrong method - `createBuilder("x")` replaced the whole state with the string "x".
 // They now route through `*Prop` like any other reserved name.
 describe("CeriosClassAutoBuilder - unreserved member-name collisions", () => {
-	const collisions = [
-		"setProperty",
-		"createBuilder",
-		"getClassConstructor",
-		"validateRequiredFields",
-		"runValidators",
-		"hasOwnProperty",
-	] as const;
+	// The builder's former internal members (`createBuilder`, `getClassConstructor`, ...) are
+	// gone since 2.0; properties with those names get bare setters, see
+	// auto-builder-core-freed-names.test.ts.
+	const collisions = ["setProperty", "hasOwnProperty"] as const;
 
 	for (const name of collisions) {
 		it(`sets a data property named ${name} through ${name}Prop`, () => {

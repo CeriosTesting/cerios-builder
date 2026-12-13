@@ -7,12 +7,11 @@ import {
 	ReservedSetterName,
 	assertBuilderInit,
 	assertNoRemovedStatic,
-	autoSetterHandler,
-	createBuilderCopy,
 	deepCloneState,
 	throwRemovedConstructorArguments,
 	toRequiredPaths,
 } from "./auto-builder-core";
+import { BuilderState, registerBuilder } from "./builder-state";
 import { BuilderWithProperty, CeriosBuilder, InternalBuilderBrand, Path } from "./cerios-builder";
 import { BuilderTargetMarker, IsSingleKey } from "./types";
 
@@ -189,38 +188,19 @@ class AutoBuilderRuntime<T extends object> extends CeriosBuilder<T> {
 		if (init !== undefined) {
 			assertBuilderInit(init);
 		}
-		const required =
-			init?.requiredFields === undefined ? undefined : (toRequiredPaths(init.requiredFields) as ReadonlyArray<Path<T>>);
-		// The seed is copied: the caller keeps the object it passed in, and changing it later
-		// must not change what this builder builds. `from()` has always copied; this makes
-		// `new Builder(seed)` do the same.
-		super(deepCloneState(data), required, init?.validators);
-		// The assertion drives Proxy's generic inference to `this`; without it tsc infers
-		// `object` from the handler and rejects the constructor return type (TS2409).
-		// oxlint-disable-next-line typescript/no-unnecessary-type-assertion
-		return new Proxy(this, autoSetterHandler as ProxyHandler<this>);
-	}
-
-	/**
-	 * Copy-on-write must not go through the subclass constructor. Users write
-	 * `constructor(data?) { super(data, { requiredFields: [...] }) }`, which discards the
-	 * arguments the base class passes - so a later `setRequiredFields()` would be silently
-	 * reverted to whatever the constructor hardcodes. {@link createBuilderCopy} sidesteps
-	 * user constructors while still carrying the subclass's own fields across.
-	 */
-	protected override instantiateBuilder(
-		data: Partial<T>,
-		requiredFields: ReadonlyArray<Path<T>> | ReadonlySet<string> | undefined,
-		validators: Array<(obj: Partial<T>) => boolean | string>,
-	): this {
-		return new Proxy(
-			createBuilderCopy(this, {
-				_actual: data,
-				_requiredFields: requiredFields === undefined ? undefined : new Set<string>(requiredFields as Iterable<string>),
-				_validators: [...validators],
-			}),
-			autoSetterHandler,
-		) as this;
+		super();
+		const state: BuilderState<T> = {
+			// The seed is copied: the caller keeps the object it passed in, and changing it later
+			// must not change what this builder builds. `from()` has always copied; this makes
+			// `new Builder(seed)` do the same.
+			data: deepCloneState(data),
+			requiredFields: init?.requiredFields === undefined ? undefined : new Set(toRequiredPaths(init.requiredFields)),
+			validators: [...(init?.validators ?? [])],
+		};
+		// The builder callers see is the setter proxy. Copy-on-write never runs this
+		// constructor again (see `forkBuilder`): users write `constructor(data?)`, which would
+		// drop the required fields and validators.
+		return registerBuilder(this, state);
 	}
 }
 

@@ -186,7 +186,7 @@ class PostBuilder extends CeriosAutoBuilder<Post>() {
 
 ### Reserved Names and Non-Identifier Keys
 
-- A property whose name collides with a builder method — `build`, `clone`, `then`, `toJSON`, `asymmetricMatch`, `setRequiredFields`, `addValidator`, and the other builder members — gets a **`Prop`-suffixed** setter instead, and the real method keeps its name:
+- A property whose name collides with a builder method — the public methods (`build`, `clone`, `setRequiredFields`, `addValidator`, `setProperty`, ...), `then`, `toJSON`, `asymmetricMatch` and the members every object has (`constructor`, `toString`, ...) — gets a **`Prop`-suffixed** setter instead, and the real method keeps its name. The builder has no other members, so every other name gets a setter under its own name:
 
   ```typescript
   type Config = { url: string; build: number };
@@ -784,6 +784,7 @@ test("free products skip payment", () => {
 - A class builder's `addValidator()` validator is typed `Partial<DataPropertiesOnly<Person>>`, without the class's methods, which it never received.
 - A class builder's runtime `requiredFields` count a value the class supplies itself, such as a field initializer.
 - Node.js 20 or later and TypeScript 5.4 or later are required (`engines` in `package.json`).
+- A property named like one of the builder's 1.x internal members (`snapshot`, `instantiate`, `_actual`, ...) gets a setter under its own name instead of `<name>Prop`.
 - `JSON.stringify(builder)` throws a `CeriosBuilderError` (`BUILDER_SERIALIZED`) instead of serialising the builder's internal fields: a builder in a request body or log line is a forgotten `.build()`.
 
 ## 📚 API Reference
