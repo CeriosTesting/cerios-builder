@@ -201,3 +201,82 @@ describe("plain-language hints in error messages", () => {
 		expect(error.message).toBe("Validation failed: Age must be 18 or older");
 	});
 });
+
+describe("every library error is a CeriosBuilderError with a code", () => {
+	class Account {
+		first!: string;
+
+		constructor(data?: Partial<Account>) {
+			if (data) {
+				Object.assign(this, data);
+			}
+		}
+
+		get label(): string {
+			return this.first;
+		}
+	}
+
+	it("names a missing field and a failed validator", () => {
+		const missing = captureError(() => UserBuilder.create().id("1").buildWithoutCompileTimeValidation());
+		const failed = captureError(() =>
+			UserBuilder.create()
+				.id("1")
+				.name("n")
+				.addValidator(() => "no")
+				.build(),
+		);
+
+		expect((missing as CeriosBuilderError).code).toBe("MISSING_REQUIRED_FIELDS");
+		expect((failed as CeriosBuilderError).code).toBe("VALIDATION_FAILED");
+	});
+
+	it("names invalid constructor options, on both builders", () => {
+		const objectBuilder = captureError(
+			() => new (UserBuilder as never as new (d: object, i: object) => unknown)({}, { name: true }),
+		);
+		const classBuilder = captureError(
+			() => new (PersonBuilder as never as new (d: object, i: object) => unknown)({}, { name: true }),
+		);
+
+		for (const error of [objectBuilder, classBuilder]) {
+			expect(error).toBeInstanceOf(CeriosBuilderError);
+			expect((error as CeriosBuilderError).code).toBe("INVALID_OPTIONS");
+			expect((error as CeriosBuilderError).message).toContain("Invalid builder options");
+		}
+	});
+
+	it("names an unsafe property key", () => {
+		const builder = UserBuilder.create() as unknown as { setProperty(key: string, value: unknown): unknown };
+
+		const error = captureError(() => builder.setProperty("__proto__", { polluted: true }));
+
+		expect(error).toBeInstanceOf(CeriosBuilderError);
+		expect((error as CeriosBuilderError).code).toBe("UNSAFE_PROPERTY_KEY");
+		expect((error as CeriosBuilderError).message).toContain("Unsafe property key");
+	});
+
+	it("names a getter-only accessor that was written", () => {
+		class AccountBuilder extends CeriosClassAutoBuilder(Account) {}
+		const builder = new AccountBuilder() as unknown as Record<string, (value: unknown) => unknown>;
+
+		const error = captureError(() => builder.label("x"));
+
+		expect(error).toBeInstanceOf(CeriosBuilderError);
+		expect((error as CeriosBuilderError).code).toBe("READ_ONLY_ACCESSOR");
+	});
+
+	it("derives the code from the fields when it is constructed with three arguments, as before", () => {
+		expect(new CeriosBuilderError("m", ["id"], []).code).toBe("MISSING_REQUIRED_FIELDS");
+		expect(new CeriosBuilderError("m", [], ["bad"]).code).toBe("VALIDATION_FAILED");
+		expect("cause" in new CeriosBuilderError("m", [], ["bad"])).toBe(false);
+	});
+
+	it("takes a code and a cause as a fourth argument", () => {
+		const cause = new TypeError("inner");
+		const error = new CeriosBuilderError("m", [], [], { code: "INVALID_OPTIONS", cause });
+
+		expect(error.code).toBe("INVALID_OPTIONS");
+		expect(error.cause).toBe(cause);
+	});
+});

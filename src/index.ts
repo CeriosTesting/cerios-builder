@@ -18,6 +18,7 @@ export type {
 export { builderClone } from "./auto-builder-core.js";
 export type { BuilderExtension, BuilderInit, RequiredPropertiesNotSet } from "./auto-builder-core.js";
 export { CeriosBuilderError } from "./builder-error.js";
+export type { CeriosBuilderErrorCode, CeriosBuilderErrorOptions } from "./builder-error.js";
 export { CeriosAutoBuilder } from "./cerios-auto-builder.js";
 export type { AutoBuilderApi, AutoBuilderBase, AutoBuilderConstructor, AutoSetters } from "./cerios-auto-builder.js";
 export { CeriosClassAutoBuilder } from "./cerios-class-auto-builder.js";

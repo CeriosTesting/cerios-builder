@@ -5,6 +5,7 @@
  * @internal
  */
 
+import { CeriosBuilderError } from "./builder-error";
 import type {
 	DeepReadonly,
 	DemandedKeys,
@@ -1073,14 +1074,17 @@ const UNSAFE_PATH_SEGMENTS: ReadonlySet<string> = new Set(["__proto__", "constru
  * there, so the write silently vanished from the built object. It is harmless today only
  * because the clone is always a fresh literal; refusing the path keeps it that way.
  *
- * @throws {Error} If any segment of the path is `__proto__`, `constructor`, or `prototype`
+ * @throws {CeriosBuilderError} If any segment of the path is `__proto__`, `constructor`, or `prototype`
  * @internal
  */
 export function assertSafePath(path: string): void {
 	for (const segment of path.split(".")) {
 		if (UNSAFE_PATH_SEGMENTS.has(segment)) {
-			throw new Error(
+			throw new CeriosBuilderError(
 				`Unsafe property path "${path}": the segment "${segment}" would write through a prototype rather than the object.`,
+				[],
+				[],
+				{ code: "UNSAFE_PROPERTY_KEY" },
 			);
 		}
 	}
@@ -1095,7 +1099,7 @@ export function assertSafePath(path: string): void {
  * the built instance, so it silently stopped being an instance of its own class and lost
  * every method.
  *
- * @throws {Error} If the key is `__proto__`, `constructor`, or `prototype`
+ * @throws {CeriosBuilderError} If the key is `__proto__`
  * @internal
  */
 export function assertSafeKey(key: PropertyKey): void {
@@ -1105,7 +1109,9 @@ export function assertSafeKey(key: PropertyKey): void {
 	// what `assertSafePath` guards. `__proto__` is different: it has an inherited setter,
 	// so assigning it re-parents the object.
 	if (key === "__proto__") {
-		throw new Error(`Unsafe property key "__proto__": writing it would re-parent the object.`);
+		throw new CeriosBuilderError(`Unsafe property key "__proto__": writing it would re-parent the object.`, [], [], {
+			code: "UNSAFE_PROPERTY_KEY",
+		});
 	}
 }
 
@@ -1118,7 +1124,7 @@ export function assertSafeKey(key: PropertyKey): void {
  * builder with *zero* required fields: validation then passed for every incomplete object.
  * Failing loudly is the only safe response.
  *
- * @throws {Error} If the object has keys but none of them are `BuilderInit` keys
+ * @throws {CeriosBuilderError} If the object has keys but none of them are `BuilderInit` keys
  * @internal
  */
 export function assertBuilderInit(init: object): void {
@@ -1126,10 +1132,13 @@ export function assertBuilderInit(init: object): void {
 	if (keys.length === 0 || keys.some((key) => key === "requiredFields" || key === "validators")) {
 		return;
 	}
-	throw new Error(
+	throw new CeriosBuilderError(
 		`Invalid builder options: expected { requiredFields?, validators? } but received keys ${keys
 			.map((key) => `"${key}"`)
 			.join(", ")}. ` + "If you meant to declare required fields, wrap them: { requiredFields: { ... } }.",
+		[],
+		[],
+		{ code: "INVALID_OPTIONS" },
 	);
 }
 

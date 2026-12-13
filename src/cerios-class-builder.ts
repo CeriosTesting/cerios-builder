@@ -199,6 +199,7 @@ function assertNotGetterOnly(ctor: ClassConstructor<object>, key: PropertyKey): 
 			`"${key}" is a getter-only accessor on ${ctor.name}; its value is computed by the class and cannot be set through the builder.`,
 			[],
 			[],
+			{ code: "READ_ONLY_ACCESSOR" },
 		);
 	}
 }

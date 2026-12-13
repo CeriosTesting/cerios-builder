@@ -17,20 +17,68 @@
  * ```
  */
 export class CeriosBuilderError extends Error {
+	/** What kind of failure this is; see {@link CeriosBuilderErrorCode}. */
+	readonly code: CeriosBuilderErrorCode;
+
 	/** Required field paths that were not set. Empty when a validator failed instead. */
 	readonly missingFields: ReadonlyArray<string>;
 
 	/** Messages from failed validators. Empty when required fields were missing instead. */
 	readonly validationErrors: ReadonlyArray<string>;
 
-	constructor(message: string, missingFields: ReadonlyArray<string>, validationErrors: ReadonlyArray<string>) {
+	/** The error that led to this one, such as the error a validator threw. Absent when there is none. */
+	readonly cause?: unknown;
+
+	/**
+	 * @param message - The error message
+	 * @param missingFields - Required field paths that were not set
+	 * @param validationErrors - Messages from failed validators
+	 * @param options - The code (by default `"MISSING_REQUIRED_FIELDS"` when fields are missing,
+	 * otherwise `"VALIDATION_FAILED"`) and the cause
+	 */
+	constructor(
+		message: string,
+		missingFields: ReadonlyArray<string>,
+		validationErrors: ReadonlyArray<string>,
+		options: CeriosBuilderErrorOptions = {},
+	) {
 		super(message);
 		this.name = "CeriosBuilderError";
+		this.code = options.code ?? (missingFields.length > 0 ? "MISSING_REQUIRED_FIELDS" : "VALIDATION_FAILED");
 		this.missingFields = missingFields;
 		this.validationErrors = validationErrors;
+		if ("cause" in options) {
+			this.cause = options.cause;
+		}
 		// Required for `instanceof` to work when the package is compiled down to ES5.
 		Object.setPrototypeOf(this, CeriosBuilderError.prototype);
 	}
+}
+
+/**
+ * The kinds of failure a {@link CeriosBuilderError} reports, as its `code`:
+ *
+ * - `"MISSING_REQUIRED_FIELDS"`: a configured required field is not set (`missingFields` lists them).
+ * - `"VALIDATION_FAILED"`: a validator did not return `true` (`validationErrors` lists the messages).
+ * - `"INVALID_OPTIONS"`: the builder was given options it does not accept.
+ * - `"UNSAFE_PROPERTY_KEY"`: a key such as `__proto__`, which would change the object's prototype.
+ * - `"READ_ONLY_ACCESSOR"`: a value was set for a class's getter-only accessor.
+ */
+export type CeriosBuilderErrorCode =
+	| "MISSING_REQUIRED_FIELDS"
+	| "VALIDATION_FAILED"
+	| "INVALID_OPTIONS"
+	| "UNSAFE_PROPERTY_KEY"
+	| "READ_ONLY_ACCESSOR";
+
+/**
+ * The optional fourth argument of the {@link CeriosBuilderError} constructor.
+ */
+export interface CeriosBuilderErrorOptions {
+	/** The kind of failure. */
+	code?: CeriosBuilderErrorCode;
+	/** The error that led to this one. */
+	cause?: unknown;
 }
 
 /**

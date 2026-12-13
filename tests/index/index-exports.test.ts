@@ -155,6 +155,11 @@ describe("public export surface", () => {
 		>();
 	});
 
+	it("exports the type of CeriosBuilderError's code", () => {
+		expectTypeOf<api.CeriosBuilderError["code"]>().toEqualTypeOf<api.CeriosBuilderErrorCode>();
+		expectTypeOf<"MISSING_REQUIRED_FIELDS">().toExtend<api.CeriosBuilderErrorCode>();
+	});
+
 	it("keeps the deprecated helper aliases exported and equal to their replacements", () => {
 		expectTypeOf<api.BuilderStep<UserBuilder, User, "name">>().toEqualTypeOf<
 			InternalBuilderStep<UserBuilder, User, "name">

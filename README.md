@@ -372,7 +372,7 @@ OrderBuilder.create()
 
 ### Handling errors: `CeriosBuilderError`
 
-Every validating build variant throws a `CeriosBuilderError`. It extends `Error`, and carries the failure as data:
+Every error the builders throw is a `CeriosBuilderError`. It extends `Error`, and carries the failure as data:
 
 ```typescript
 import { CeriosBuilderError } from "@cerios/cerios-builder";
@@ -381,11 +381,22 @@ try {
 	builder.build();
 } catch (error) {
 	if (error instanceof CeriosBuilderError) {
+		error.code; // e.g. "MISSING_REQUIRED_FIELDS"
 		error.missingFields; // e.g. ["email", "role"] - empty if a validator failed instead
 		error.validationErrors; // e.g. ["Age must be 18 or older"] - empty if fields were missing
 	}
 }
 ```
+
+`code` names the kind of failure (its type is the exported `CeriosBuilderErrorCode`):
+
+| `code`                      | Thrown when                                                                  |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `"MISSING_REQUIRED_FIELDS"` | a configured required field is not set; `missingFields` lists them           |
+| `"VALIDATION_FAILED"`       | a validator did not return `true`; `validationErrors` lists the messages     |
+| `"INVALID_OPTIONS"`         | the builder was given options it does not accept                             |
+| `"UNSAFE_PROPERTY_KEY"`     | a key such as `__proto__` was set, which would change the object's prototype |
+| `"READ_ONLY_ACCESSOR"`      | a value was set for a class's getter-only accessor                           |
 
 The `instanceof` check is also what makes this compile under `useUnknownInCatchVariables`.
 
