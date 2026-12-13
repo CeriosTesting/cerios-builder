@@ -14,7 +14,7 @@ import {
 	toRequiredPaths,
 } from "./auto-builder-core";
 import { BuilderWithProperty, CeriosBuilder, InternalBuilderBrand, Path } from "./cerios-builder";
-import { BuilderTargetMarker } from "./types";
+import { BuilderTargetMarker, IsSingleKey } from "./types";
 
 /**
  * The setter maps for T, with each setter accepting `V[K]`.
@@ -64,15 +64,35 @@ export type AutoSetters<T extends object> = SetterMaps<T, T>;
 /**
  * The public API shared by every auto builder instance.
  *
- * Deliberately omits the protected `setProperty`/`setProperties`/`setNestedProperty`/
- * `addToArrayProperty` helpers: an auto builder sets a whole root property through its
- * generated setter, and anything finer-grained (nested values, appending to arrays)
- * belongs in a custom method or a director that composes multiple builders.
+ * An auto builder sets a whole root property, through its generated setter or
+ * `setProperty`. Anything finer-grained (nested values, appending to arrays) belongs in a
+ * custom method or a director that composes multiple builders.
  *
  * @template T - The type being built
  */
 export interface AutoBuilderApi<T extends object>
-	extends BuilderTargetMarker<T>, CommonAutoBuilderApi<T, T, InternalBuilderBrand<T>, Path<T>> {}
+	extends BuilderTargetMarker<T>, CommonAutoBuilderApi<T, T, InternalBuilderBrand<T>, Path<T>> {
+	/**
+	 * Sets one property. Every generated setter calls this; call it yourself for a property
+	 * that has no generated setter (a symbol key, or a property named like a `Prop` setter
+	 * such as `buildProp`), or for a key computed in a custom method.
+	 *
+	 * Typed like a generated setter: the value must match the property's type, and the
+	 * property counts toward `build()`'s compile-time check. When `key` is a union of keys
+	 * (a variable typed `keyof T`), nothing is counted as set, because the compiler cannot
+	 * know which key was.
+	 *
+	 * @example
+	 * ```typescript
+	 * builder.setProperty(entityId, "e-1"); // a symbol-keyed property
+	 * ```
+	 */
+	setProperty<Self, K extends keyof T>(
+		this: Self,
+		key: K,
+		value: T[K],
+	): IsSingleKey<K> extends true ? BuilderWithProperty<Self, T, K> : Self;
+}
 
 /**
  * The typed abstract constructor returned by {@link CeriosAutoBuilder}. Instances

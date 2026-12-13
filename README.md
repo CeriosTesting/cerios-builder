@@ -202,6 +202,15 @@ class PostBuilder extends CeriosAutoBuilder<Post>() {
 
   A numeric key works the same way: `builder[0](value)`, or `builder[Priority.High](value)` for a numeric enum member used as a key.
 
+- **`setProperty(key, value)`** sets any property, and is what every generated setter calls. Use it for a property without a generated setter (a symbol key, or a property named like a `Prop` setter such as `buildProp`) or for a key computed in a custom method. It is typed like a generated setter: the value must match the property, and the property counts toward `build()`'s compile-time check. On a class builder it accepts the writable data properties only.
+
+  ```typescript
+  const entityId = Symbol("entityId");
+  EntityBuilder.create().setProperty(entityId, "e-1").name("Alice").build();
+  ```
+
+  When the key is a union (a variable typed `keyof Entity`), nothing is counted as set, because the compiler cannot know which property was.
+
 ## 🧬 Base Types and Shared Builder Logic
 
 ### Derived types just work
@@ -751,10 +760,10 @@ test("free products skip payment", () => {
 - Inside a **generic** base builder (e.g. `class Base<T extends Shape> extends ...`), the compile-time gate cannot resolve until `T` is concrete — the same rule as for hand-written builders. To share logic across derived types, use a [base-builder function](#sharing-custom-methods-the-base-builder-function) instead.
 - **`readonly` object properties keep their setters, `readonly` class fields do not.** For a plain object type there is no constructor — the builder _is_ the construction (the same reason an object literal may initialize a `readonly id`), so `CeriosAutoBuilder` generates a working setter and the built object stays `readonly`-typed. A **class** owns its `readonly` fields through its own constructor, so `CeriosClassAutoBuilder` generates no setter for them and the build gate doesn't demand them — seed them with `new Builder({ id: "1" })` or `Builder.from(instance)` instead, or enforce a genuinely required one with runtime `requiredFields`.
 - **Getter-only class accessors** (`get displayName() { ... }`) are computed by the class. Because a getter without a setter is `readonly` at the type level, no setter is generated — the misuse is a **compile error**. A runtime guard also throws a clear `CeriosBuilderError` naming the accessor, for untyped access (types are erased at runtime, so the proxy cannot see `readonly`) and for seed data. Accessors with both a getter and a setter are writable and get a setter as normal.
-- **Symbol-keyed properties get no setter.** The builder forwards every symbol to itself, so that `Symbol.iterator`, `Symbol.toPrimitive` and the like keep working, and cannot tell those apart from a symbol that is a property of your type. Their values are carried through wherever the builder copies data — nested values passed to a setter, seed data, `from()`, `clone()` and every build — so set a top-level symbol-keyed property through `new Builder({ [key]: value })` or `Builder.from(instance)`. `from()` also satisfies the compile gate for a required symbol-keyed property; with seed data alone, use `buildUnsafe()`.
+- **Symbol-keyed properties get no setter.** The builder forwards every symbol to itself, so that `Symbol.iterator`, `Symbol.toPrimitive` and the like keep working, and cannot tell those apart from a symbol that is a property of your type. Their values are carried through wherever the builder copies data — nested values passed to a setter, seed data, `from()`, `clone()` and every build — and `setProperty(key, value)` sets a top-level one, counting toward the compile-time check like a setter.
 - **Builder subclass fields are carried by reference** across the copy-on-write forks every setter creates: a `Map` or array field on your builder class is shared between all forks and clones. Only the target data is deep-cloned — keep per-fork state in the target data, not in builder fields.
 - **`Prop`-suffixed setters** (for properties named after a builder member, like `buildProp`) are not linked to the property declaration, so Ctrl+Click on them does not open the property. All other setters are linked.
-- **A property literally named `<builder member>Prop`** (`buildProp`, `cloneProp`, `thenProp`, …) gets no setter. That name is taken by the `Prop`-suffixed setter of the property `build`, `clone` or `then`, and generating both would be ambiguous. If such a property is required, `build()` still asks for it — set it through `new Builder({ buildProp: value })` or `Builder.from(instance)`.
+- **A property literally named `<builder member>Prop`** (`buildProp`, `cloneProp`, `thenProp`, …) gets no setter. That name is taken by the `Prop`-suffixed setter of the property `build`, `clone` or `then`, and generating both would be ambiguous. Set it with `setProperty("buildProp", value)`, which counts toward the compile-time check like a setter.
 - **A union type as the target only gets setters for the keys every member has.** For `type Shape = { kind: "circle"; radius: number } | { kind: "square"; side: number }`, the builder has a `kind` setter and nothing else, and `build()` cannot pass the compile-time check (its error mentions a `this` of type `never`). Write one builder per member — `CeriosAutoBuilder<Circle>()` and `CeriosAutoBuilder<Square>()` — and let each `build()` return its own member of the union.
 - **Validators on a class builder receive the collected values, not an instance.** They run before the class is instantiated, so `person instanceof Person` is `false`, and getters and anything the constructor derives are not there. The parameter type (`Partial<DataPropertiesOnly<Person>>`) leaves out the methods, but still lists getters, which TypeScript cannot tell apart from fields. Use [`addInstanceValidator()`](#validating-the-built-instance-addinstancevalidator) for a check that needs the instance.
 - **A class field with a default value still has to be set** to pass the compile-time check. `status: string = "open"` and `status!: string` are the same type, so the builder cannot know the class supplies the value. The default is still applied when you skip the setter and call `buildUnsafe()`; the usual answer is a factory that sets it (`static createWithDefaults(): ClassBuilderWith<TicketBuilder, "status">`). A runtime `requiredFields` entry does count the default: see [Required Fields](#-required-fields-and-validators).
@@ -797,7 +806,7 @@ To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAut
 
 ### Instance methods
 
-`build()`, `buildWithoutRuntimeValidation()`, `buildWithoutCompileTimeValidation()`, `buildUnsafe()`, `buildPartial()`, `buildFrozen()`, `buildDeepFrozen()`, `buildSealed()`, `buildDeepSealed()`, `addValidator()`, `addInstanceValidator()` (class builders), `setRequiredFields()`, `removeOptionalProperty()`, `removeRequiredProperty()`, `clearOptionalProperties()`, `clone()` — see the sections above.
+`setProperty()`, `build()`, `buildWithoutRuntimeValidation()`, `buildWithoutCompileTimeValidation()`, `buildUnsafe()`, `buildPartial()`, `buildFrozen()`, `buildDeepFrozen()`, `buildSealed()`, `buildDeepSealed()`, `addValidator()`, `addInstanceValidator()` (class builders), `setRequiredFields()`, `removeOptionalProperty()`, `removeRequiredProperty()`, `clearOptionalProperties()`, `clone()` — see the sections above.
 
 ### Statics
 

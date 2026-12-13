@@ -22,7 +22,7 @@ import {
 	ClassBuilderWithProperty,
 	WritableDataProperties,
 } from "./cerios-class-builder";
-import { BuilderTargetMarker, WritableKeys } from "./types";
+import { BuilderTargetMarker, IsSingleKey, WritableKeys } from "./types";
 
 /**
  * The class setter maps for T, with each setter accepting `V[K]`. Only writable data
@@ -68,10 +68,9 @@ export type ClassAutoSetters<T extends object> = ClassSetterMaps<T, T>;
 /**
  * The public API shared by every class auto builder instance.
  *
- * Deliberately omits the protected `setProperty`/`setProperties`/`setNestedProperty`/
- * `addToArrayProperty` helpers: an auto builder sets a whole root data property through
- * its generated setter, and anything finer-grained (nested values, appending to arrays)
- * belongs in a custom method or a director that composes multiple builders.
+ * A class auto builder sets a whole root data property, through its generated setter or
+ * `setProperty`. Anything finer-grained (nested values, appending to arrays) belongs in a
+ * custom method or a director that composes multiple builders.
  *
  * @template T - The class type being built
  */
@@ -96,6 +95,30 @@ export interface ClassAutoBuilderApi<T extends object>
 	 * Generic-`Self` shaped for the same reason as `clone`.
 	 */
 	addInstanceValidator<Self>(this: Self, validator: (instance: T) => boolean | string): Self;
+
+	/**
+	 * Sets one property. Every generated setter calls this; call it yourself for a property
+	 * that has no generated setter (a symbol key, or a property named like a `Prop` setter
+	 * such as `buildProp`), or for a key computed in a custom method.
+	 *
+	 * Typed like a generated setter: the value must match the property's type, and the
+	 * property counts toward `build()`'s compile-time check. When `key` is a union of keys
+	 * (a variable typed `keyof T`), nothing is counted as set, because the compiler cannot
+	 * know which key was.
+	 *
+	 * Only writable data properties are accepted, the same ones that get a generated setter:
+	 * not methods, `readonly` fields or getter-only accessors.
+	 *
+	 * @example
+	 * ```typescript
+	 * builder.setProperty(entityId, "e-1"); // a symbol-keyed property
+	 * ```
+	 */
+	setProperty<Self, K extends WritableKeys<DataPropertiesOnly<T>> & keyof T>(
+		this: Self,
+		key: K,
+		value: T[K],
+	): IsSingleKey<K> extends true ? ClassBuilderWithProperty<Self, T, K> : Self;
 }
 
 /**

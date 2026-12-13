@@ -288,6 +288,14 @@ export type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never
 	: never;
 
 /**
+ * `true` when K is exactly one key, `false` when it is a union of keys. `setProperty` counts
+ * its key as set only in the first case: for a union the compiler cannot know which key was set.
+ *
+ * @internal
+ */
+export type IsSingleKey<K> = [K] extends [UnionToIntersection<K>] ? true : false;
+
+/**
  * Recursively makes all properties readonly for deep immutability.
  * Handles arrays, objects, and primitive types. Functions are kept as they are.
  *

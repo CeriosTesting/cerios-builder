@@ -175,15 +175,13 @@ describe("CeriosClassAutoBuilder - compile-time safety", () => {
 		expect(incomplete.buildPartial()).toEqual({ name: "John" });
 	});
 
-	it("hides the protected setProperty and setProperties helpers", () => {
-		// @ts-expect-error - setProperty is not part of the class auto-builder API
-		const viaSetProperty = PersonBuilder.create().setProperty("name", "John");
-		// @ts-expect-error - setProperties is not part of the class auto-builder API
-		const viaSetProperties = PersonBuilder.create().setProperties({ name: "John" });
+	it("types setProperty like the generated setters and has no setProperties", () => {
+		// @ts-expect-error - name is a string
+		PersonBuilder.create().setProperty("name", 1);
+		// @ts-expect-error - setProperties was removed in 2.0
+		PersonBuilder.create().setProperties({ name: "John" });
 
-		// Hidden at compile time only - the protected members still exist at runtime.
-		expect(viaSetProperty).toBeDefined();
-		expect(viaSetProperties).toBeDefined();
+		expect(PersonBuilder.create().setProperty("name", "John").buildPartial()).toEqual({ name: "John" });
 	});
 
 	it("keeps a fully-set builder assignable to the plain subclass type", () => {

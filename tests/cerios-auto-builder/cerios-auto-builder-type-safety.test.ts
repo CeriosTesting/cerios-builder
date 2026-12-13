@@ -102,11 +102,11 @@ describe("CeriosAutoBuilder - compile-time safety", () => {
 		expect(wrong.buildPartial()).toEqual({ id: 123 });
 	});
 
-	it("hides the protected setProperty helper", () => {
-		// @ts-expect-error - setProperty is not part of the auto-builder API
-		UserBuilder.create().setProperty("id", "1");
+	it("types setProperty like the generated setters", () => {
+		// @ts-expect-error - id is a string
+		UserBuilder.create().setProperty("id", 1);
 
-		expect(UserBuilder.create().id("1").buildPartial()).toEqual({ id: "1" });
+		expect(UserBuilder.create().setProperty("id", "1").buildPartial()).toEqual({ id: "1" });
 	});
 
 	it("routes reserved-name properties to *Prop and tracks the brand", () => {

@@ -50,8 +50,6 @@ describe("CeriosClassAutoBuilder - no fine-grained mutation helpers", () => {
 		builder.setNestedProperty("address.city", "Springfield");
 		// @ts-expect-error - addToArrayProperty is not part of the auto-builder API
 		builder.addToArrayProperty("hobbies", "chess");
-		// @ts-expect-error - setProperty is not part of the auto-builder API
-		builder.setProperty("name", "Jane");
 		// @ts-expect-error - setProperties is not part of the auto-builder API
 		builder.setProperties({ name: "Jane" });
 

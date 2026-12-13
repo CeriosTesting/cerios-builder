@@ -15,6 +15,6 @@ const message = MessageBuilder.create()
 message.meta[traceId]; // was undefined, is now "abc"
 ```
 
-This covers enumerable symbol keys, the ones object spread and `Object.assign` copy, on all four builders. A class builder assigns a seeded symbol-keyed value to the instance when the class constructor does not take it over itself. `buildDeepFrozen()` and `buildDeepSealed()` reach a value under a symbol key as well.
+This covers enumerable symbol keys, the ones object spread and `Object.assign` copy, on both auto builders. A class builder assigns a seeded symbol-keyed value to the instance when the class constructor does not take it over itself. `buildDeepFrozen()` and `buildDeepSealed()` reach a value under a symbol key as well.
 
 Symbol keys still get no generated setter. The builder forwards every symbol to itself so that `Symbol.iterator`, `Symbol.toPrimitive` and the like keep working, and cannot tell those apart from a symbol that is a property of the type being built. Set a top-level symbol-keyed property through seed data or `from()`.

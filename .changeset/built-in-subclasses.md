@@ -20,4 +20,4 @@ machine.stack.peek(); // TypeError: machine.stack.peek is not a function
 
 Two differences can be observed. A value that was a plain `Array` at runtime (while typed as the subclass) is now the subclass, and a copied sparse array is no longer strictly equal to a dense one with `undefined` in the same places. `toEqual` treats both the same as before; `toStrictEqual` tells them apart.
 
-This applies to setters, seed data, `from()`, `clone()` and every build variant, on all four builders.
+This applies to setters, seed data, `from()`, `clone()` and every build variant, on both auto builders.

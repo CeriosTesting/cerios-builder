@@ -19,4 +19,4 @@ upload.source.href; // TypeError: Receiver must be an instance of class URL
 - A value that cannot be copied is passed through as it is, so the builder and the built object share it: `Promise`, `WeakMap`, `WeakSet`, `WeakRef`, `SharedArrayBuffer`, `Blob`, `FormData`, `Headers`, `Request`, `Response`, `AbortController`, `AbortSignal`, `ReadableStream`, `WritableStream`.
 - `buildDeepFrozen()` and `buildDeepSealed()` leave typed arrays and `DataView`s as they are, because JavaScript refuses to freeze or seal them. They also leave the values that cannot be copied as they are: the caller still holds the same object, and some of them stop working when frozen (`controller.abort()` throws on a frozen `AbortController`).
 
-This applies to every build variant, `clone()`, `from()` and `buildPartial()`, on all four builders.
+This applies to every build variant, `clone()`, `from()` and `buildPartial()`, on both auto builders.

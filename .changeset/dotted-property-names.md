@@ -15,4 +15,4 @@ new EntityBuilder()["odata.type"]("#Entity").id("1").build();
 // was: CeriosBuilderError: Missing required fields: odata.type
 ```
 
-A required field now refers to the property with that exact name when the builder holds one, and is read as a nested path otherwise. Nested paths such as `"address.city"` work as before. This applies to the constructor options, `setRequiredFields()`, the static templates, and all four builders.
+A required field now refers to the property with that exact name when the builder holds one, and is read as a nested path otherwise. Nested paths such as `"address.city"` work as before. This applies to the constructor options and `setRequiredFields()`, on both auto builders.
