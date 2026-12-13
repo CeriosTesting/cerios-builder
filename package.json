@@ -43,6 +43,8 @@
 		"changeset": "changeset",
 		"check-exports": "attw --pack .",
 		"compile": "tsc --noEmit",
+		"compile:ts6": "node node_modules/typescript-6/bin/tsc --noEmit",
+		"compile:oldest-ts": "node node_modules/typescript-5/bin/tsc --noEmit",
 		"dev": "tsc --watch",
 		"format": "oxfmt",
 		"format:check": "oxfmt --check",
@@ -50,6 +52,7 @@
 		"lint:fix": "oxlint --type-aware --fix",
 		"release": "changeset publish",
 		"test": "vitest --run",
+		"test:dist": "node scripts/smoke-test-dist.cjs && node scripts/smoke-test-dist.mjs",
 		"test:coverage": "vitest --coverage",
 		"test:watch": "vitest --watch",
 		"update-all-packages": "npm-check-updates -u && npm i",
@@ -69,6 +72,7 @@
 		"oxlint-tsgolint": "^0.25.0",
 		"tsdown": "^0.22.12",
 		"typescript": "^7.0.2",
+		"typescript-5": "npm:typescript@~5.4.0",
 		"typescript-6": "npm:typescript@^6.0.3",
 		"vitest": "^4.1.10"
 	}
