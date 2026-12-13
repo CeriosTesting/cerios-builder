@@ -241,9 +241,11 @@ export abstract class CeriosBuilder<T extends object> {
 	/**
 	 * Instance-level required fields that can be populated dynamically.
 	 * This allows adding required fields at runtime via the setRequiredFields method.
+	 * `undefined` until required fields are configured, which `clearOptionalProperties()` tells
+	 * apart from an empty list.
 	 * @private
 	 */
-	private _requiredFields: Set<string> = new Set();
+	private _requiredFields: Set<string> | undefined;
 
 	/**
 	 * Custom validators that run during build.
@@ -299,7 +301,7 @@ export abstract class CeriosBuilder<T extends object> {
 	 * @private
 	 */
 	private validateRequiredFields(): string[] {
-		return findMissingRequiredFields(this._actual, [...this._requiredFields]);
+		return findMissingRequiredFields(this._actual, [...(this._requiredFields ?? [])]);
 	}
 
 	/**
@@ -371,11 +373,13 @@ export abstract class CeriosBuilder<T extends object> {
 	 * fields passed to the constructor or to `setRequiredFields()`. A nested required path keeps
 	 * its whole root property.
 	 *
-	 * "Required" here means that list, not the type: types do not exist at runtime, so without
-	 * configured required fields every property is removed. The compile-time check cannot see
-	 * the clearing, so `build()` still compiles on the returned builder.
+	 * "Required" here means that list, not the type: types do not exist at runtime. The call
+	 * throws when no required fields are configured; configure an empty list to clear every
+	 * property.
 	 *
 	 * @returns A new builder instance holding only the configured required fields
+	 * @throws {CeriosBuilderError} with code `REQUIRED_FIELDS_NOT_CONFIGURED` when the builder has
+	 * no configured required fields
 	 *
 	 * @example
 	 * ```typescript
@@ -390,7 +394,7 @@ export abstract class CeriosBuilder<T extends object> {
 	 */
 	clearOptionalProperties(): this {
 		// Keep only properties in the required template; a nested path keeps its root object.
-		const newData = pickRequiredRoots(this._actual, [...this._requiredFields]);
+		const newData = pickRequiredRoots(this._actual, this._requiredFields);
 
 		return this.instantiateBuilder(newData, this._requiredFields, this._validators);
 	}
@@ -408,9 +412,8 @@ export abstract class CeriosBuilder<T extends object> {
 		_requiredFields?: ReadonlyArray<Path<T>>,
 		_validators?: Array<(obj: Partial<T>) => boolean | string>,
 	) {
-		if (_requiredFields) {
-			this._requiredFields = new Set([..._requiredFields] as string[]);
-		}
+		// Always an own property, also when undefined, like the other internal fields.
+		this._requiredFields = _requiredFields === undefined ? undefined : new Set([..._requiredFields] as string[]);
 		if (_validators) {
 			this._validators = [..._validators];
 		}
@@ -543,7 +546,7 @@ export abstract class CeriosBuilder<T extends object> {
 	 */
 	protected abstract instantiateBuilder(
 		data: Partial<T>,
-		requiredFields: ReadonlyArray<Path<T>> | ReadonlySet<string>,
+		requiredFields: ReadonlyArray<Path<T>> | ReadonlySet<string> | undefined,
 		validators: Array<(obj: Partial<T>) => boolean | string>,
 	): this;
 

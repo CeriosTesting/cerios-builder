@@ -190,13 +190,13 @@ class AutoBuilderRuntime<T extends object> extends CeriosBuilder<T> {
 	 */
 	protected override instantiateBuilder(
 		data: Partial<T>,
-		requiredFields: ReadonlyArray<Path<T>> | ReadonlySet<string>,
+		requiredFields: ReadonlyArray<Path<T>> | ReadonlySet<string> | undefined,
 		validators: Array<(obj: Partial<T>) => boolean | string>,
 	): this {
 		return new Proxy(
 			createBuilderCopy(this, {
 				_actual: data,
-				_requiredFields: new Set<string>(requiredFields as Iterable<string>),
+				_requiredFields: requiredFields === undefined ? undefined : new Set<string>(requiredFields as Iterable<string>),
 				_validators: [...validators],
 			}),
 			autoSetterHandler,

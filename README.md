@@ -390,13 +390,14 @@ try {
 
 `code` names the kind of failure (its type is the exported `CeriosBuilderErrorCode`):
 
-| `code`                      | Thrown when                                                                  |
-| --------------------------- | ---------------------------------------------------------------------------- |
-| `"MISSING_REQUIRED_FIELDS"` | a configured required field is not set; `missingFields` lists them           |
-| `"VALIDATION_FAILED"`       | a validator did not return `true`; `validationErrors` lists the messages     |
-| `"INVALID_OPTIONS"`         | the builder was given options it does not accept                             |
-| `"UNSAFE_PROPERTY_KEY"`     | a key such as `__proto__` was set, which would change the object's prototype |
-| `"READ_ONLY_ACCESSOR"`      | a value was set for a class's getter-only accessor                           |
+| `code`                             | Thrown when                                                                             |
+| ---------------------------------- | --------------------------------------------------------------------------------------- |
+| `"MISSING_REQUIRED_FIELDS"`        | a configured required field is not set; `missingFields` lists them                      |
+| `"VALIDATION_FAILED"`              | a validator did not return `true`; `validationErrors` lists the messages                |
+| `"INVALID_OPTIONS"`                | the builder was given options it does not accept                                        |
+| `"UNSAFE_PROPERTY_KEY"`            | a key such as `__proto__` was set, which would change the object's prototype            |
+| `"READ_ONLY_ACCESSOR"`             | a value was set for a class's getter-only accessor                                      |
+| `"REQUIRED_FIELDS_NOT_CONFIGURED"` | `clearOptionalProperties()` was called on a builder without configured `requiredFields` |
 
 The `instanceof` check is also what makes this compile under `useUnknownInCatchVariables`.
 
@@ -645,7 +646,7 @@ Everything is copy-on-write: each call returns a new builder, and builders never
 
 Values are deep-copied: plain objects, arrays, class instances, `Date`, `RegExp`, `Map`, `Set`, `Error`, `URL`, `URLSearchParams` and binary data (`Buffer`, typed arrays, `DataView`, `ArrayBuffer`). A value that cannot be copied — a `Promise`, `WeakMap`, `WeakSet`, `WeakRef`, `Blob`, `FormData`, `Headers`, `Request`, `Response`, an abort controller or signal, a stream — is passed through as it is, so the builder and the built object share it. A class that extends a built-in (`class Stack extends Array`, or one that extends `Map`, `Set`, `Date`, `RegExp` or `URL`) keeps its class and the fields it adds to itself, and an array keeps its holes. A subclass of `DataView`, of a typed array or of `ArrayBuffer` keeps its class and fields too. As for any class, the constructor is not called and `#private` fields are not copied; give such a class a [`builderClone`](#classes-the-builder-cannot-copy-builderclone) method. The one exception is a class that extends a typed array or `ArrayBuffer`: JavaScript copies binary data through the value's own constructor, so the copy's `#private` fields hold the values the constructor gives them. JavaScript lists a typed array's fields only together with all of its items, so copying a typed-array subclass takes time in proportion to its length (tens of milliseconds for a million items); a `builderClone` method avoids that.
 
-`clearOptionalProperties()` keeps the properties listed in the builder's [runtime `requiredFields`](#-required-fields-and-validators) and removes the rest. Types do not exist at runtime, so that list is the only way the builder can tell which properties are required: **without `requiredFields` it removes every property**. The compile-time check cannot see the clearing either, so `build()` still compiles afterwards — configure `requiredFields` on a builder you call this on, and `build()` will report anything that went missing.
+`clearOptionalProperties()` keeps the properties listed in the builder's [runtime `requiredFields`](#-required-fields-and-validators) and removes the rest. Types do not exist at runtime, so that list is the only way the builder can tell which properties are required: **without configured `requiredFields` it throws** a `CeriosBuilderError` with code `REQUIRED_FIELDS_NOT_CONFIGURED`. Configure them in the record form (`requiredFields: { id: true, name: true }`), which the compiler checks against the type, so the list cannot fall behind. To clear every property, configure an empty list: `requiredFields: []`.
 
 After `removeRequiredProperty`, the compile-time-checked variants (`build()`, `buildFrozen()`, …) no longer compile on that builder — their error lists the removed property. Use `buildUnsafe()` or `buildPartial()` to get the incomplete object. Setting the property again on that same builder does not lift this (the compile-time tracking cannot forget a removal); since builders are immutable, build from the builder you had before the removal instead.
 
@@ -755,7 +756,7 @@ test("free products skip payment", () => {
 - **A union type as the target only gets setters for the keys every member has.** For `type Shape = { kind: "circle"; radius: number } | { kind: "square"; side: number }`, the builder has a `kind` setter and nothing else, and `build()` cannot pass the compile-time check (its error mentions a `this` of type `never`). Write one builder per member — `CeriosAutoBuilder<Circle>()` and `CeriosAutoBuilder<Square>()` — and let each `build()` return its own member of the union.
 - **Validators on a class builder receive the collected values, not an instance.** They run before the class is instantiated, so `person instanceof Person` is `false` and methods and getters are not there, even though the parameter type (`Partial<Person>`) lists them. Use [`addInstanceValidator()`](#validating-the-built-instance-addinstancevalidator) for a check that needs the instance.
 - **A class field with a default value still has to be set** to pass the compile-time check. `status: string = "open"` and `status!: string` are the same type, so the builder cannot know the class supplies the value. The default is still applied when you skip the setter and call `buildUnsafe()`; the usual answer is a factory that sets it (`static createWithDefaults(): ClassBuilderWith<TicketBuilder, "status">`). A runtime `requiredFields` entry for such a field works the same way: it counts what was set on the builder. The check runs before the class is instantiated, so the field is reported as missing even though the instance would have had the default.
-- **`JSON.stringify(builder)` shows the builder's internals, not the object being built.** `JSON.stringify({ user: UserBuilder.create().id("1") })` gives `{"user":{"_actual":{"id":"1"},"_requiredFields":{},"_validators":[]}}`. If a request body looks like that, a `.build()` is missing. Serialise the built object, or `builder.buildPartial()` for what has been set so far.
+- **`JSON.stringify(builder)` shows the builder's internals, not the object being built.** `JSON.stringify({ user: UserBuilder.create().id("1") })` gives `{"user":{"_actual":{"id":"1"},"_validators":[]}}`. If a request body looks like that, a `.build()` is missing. Serialise the built object, or `builder.buildPartial()` for what has been set so far.
 - **A class that keeps state in `#private` fields, a closure or a `WeakMap`** cannot be copied field by field, and the builder cannot detect that. Give it a [`builderClone`](#classes-the-builder-cannot-copy-builderclone) method.
 
 ## ⬆️ Upgrading from 1.x
@@ -766,6 +767,7 @@ test("free products skip payment", () => {
 - `static requiredTemplate` and `static requiredDataProperties` throw a `CeriosBuilderError` when the builder is constructed. Pass the fields to the constructor: `super(data, { requiredFields: [...] })`.
 - The helper types that only served the hand-written builders (`BuilderStep`, `BuilderPreset`, `BuilderComposer`, `BuildGate`, `RequiredFieldsTemplate`, `CeriosBrand`, `BuilderType`, their `Class` variants, `InternalBuilderStep` and the `PathValue` types) are removed.
 - A validator that throws is reported as a failed validation, in a `CeriosBuilderError` whose `cause` is the thrown error.
+- `clearOptionalProperties()` throws when the builder has no configured `requiredFields`, instead of removing every property.
 
 ## 📚 API Reference
 

@@ -119,7 +119,7 @@ describe("documented limitations", () => {
 		const text = JSON.stringify({ shape: new CircleBuilder().kind("circle").radius(2) });
 		const parsed = JSON.parse(text) as { shape: Record<string, unknown> };
 
-		expect(parsed.shape).toEqual({ _actual: { kind: "circle", radius: 2 }, _requiredFields: {}, _validators: [] });
+		expect(parsed.shape).toEqual({ _actual: { kind: "circle", radius: 2 }, _validators: [] });
 		expect(JSON.stringify(new CircleBuilder().kind("circle").radius(2).build())).toBe('{"kind":"circle","radius":2}');
 	});
 });

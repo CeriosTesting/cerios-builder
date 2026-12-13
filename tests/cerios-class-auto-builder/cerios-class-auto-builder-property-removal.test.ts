@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuildableThis } from "../../src/auto-builder-core";
+import { CeriosBuilderError } from "../../src/builder-error";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
 import {
 	ClassBuilderWith,
@@ -34,6 +35,15 @@ class ConstructorRequiredBuilder extends CeriosClassAutoBuilder(Person) {
 	static create(): ConstructorRequiredBuilder {
 		return new ConstructorRequiredBuilder(undefined, { requiredFields: ["name", "address.city"] });
 	}
+}
+
+function captureError(fn: () => unknown): CeriosBuilderError {
+	try {
+		fn();
+	} catch (error) {
+		return error as CeriosBuilderError;
+	}
+	return expect.unreachable("should have thrown");
 }
 
 describe("CeriosClassAutoBuilder - removeOptionalProperty", () => {
@@ -217,10 +227,37 @@ describe("CeriosClassAutoBuilder - clearOptionalProperties", () => {
 		expect(builder.buildPartial()).toEqual({ name: "John", age: 30 });
 	});
 
-	it("clears everything when no required fields are configured", () => {
-		const builder = PersonBuilder.create().name("John").email("j@x.io").clearOptionalProperties();
+	// "Required" means the configured required fields: types do not exist at runtime. Without
+	// them the call would clear everything while build() still compiles, so it refuses.
+	it("throws when no required fields are configured", () => {
+		const builder = PersonBuilder.create().name("John").age(30).email("j@x.io");
+
+		const error = captureError(() => builder.clearOptionalProperties());
+		expect(error).toBeInstanceOf(CeriosBuilderError);
+		expect(error.code).toBe("REQUIRED_FIELDS_NOT_CONFIGURED");
+		expect(error.message).toContain("clearOptionalProperties()");
+		expect(error.message).toContain("setRequiredFields()");
+		expect(error.missingFields).toEqual([]);
+		expect(error.validationErrors).toEqual([]);
+	});
+
+	it("clears everything when the required fields are configured as an empty list", () => {
+		const builder = PersonBuilder.create().setRequiredFields([]).name("John").email("j@x.io").clearOptionalProperties();
 
 		expect(builder.buildPartial()).toEqual({});
+	});
+
+	it("keeps the configured required fields through later setters and removals", () => {
+		const builder = PersonBuilder.create()
+			.setRequiredFields(["name"])
+			.name("John")
+			.email("j@x.io")
+			.removeOptionalProperty("email")
+			.age(30)
+			.clone()
+			.clearOptionalProperties();
+
+		expect(builder.buildPartial()).toEqual({ name: "John" });
 	});
 
 	// A required path may point inside a nested object. The root has to survive, otherwise

@@ -63,13 +63,16 @@ export class CeriosBuilderError extends Error {
  * - `"INVALID_OPTIONS"`: the builder was given options it does not accept.
  * - `"UNSAFE_PROPERTY_KEY"`: a key such as `__proto__`, which would change the object's prototype.
  * - `"READ_ONLY_ACCESSOR"`: a value was set for a class's getter-only accessor.
+ * - `"REQUIRED_FIELDS_NOT_CONFIGURED"`: `clearOptionalProperties()` was called on a builder without
+ *   configured required fields, so it cannot tell which properties to keep.
  */
 export type CeriosBuilderErrorCode =
 	| "MISSING_REQUIRED_FIELDS"
 	| "VALIDATION_FAILED"
 	| "INVALID_OPTIONS"
 	| "UNSAFE_PROPERTY_KEY"
-	| "READ_ONLY_ACCESSOR";
+	| "READ_ONLY_ACCESSOR"
+	| "REQUIRED_FIELDS_NOT_CONFIGURED";
 
 /**
  * The optional fourth argument of the {@link CeriosBuilderError} constructor.

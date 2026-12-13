@@ -1398,12 +1398,12 @@ export interface CommonAutoBuilderApi<T extends object, Data extends object, Req
 	 * ones passed as `requiredFields` to the constructor or to `setRequiredFields()`. A nested
 	 * required path (`"address.city"`) keeps its whole root property.
 	 *
-	 * "Required" here means that list, not the type: types do not exist at runtime, so without
-	 * configured required fields **every property is removed**.
+	 * "Required" here means that list, not the type: types do not exist at runtime. Without
+	 * configured required fields the call **throws**, because it cannot tell which properties to
+	 * keep. Configure an empty list (`requiredFields: []`) to clear every property.
 	 *
-	 * The compile-time check cannot see the clearing, so `build()` still compiles on the
-	 * returned builder. With required fields configured, `build()` reports at runtime anything
-	 * that is missing.
+	 * @throws {CeriosBuilderError} with code `REQUIRED_FIELDS_NOT_CONFIGURED` when the builder has
+	 * no configured required fields
 	 *
 	 * @example
 	 * ```typescript
@@ -1435,8 +1435,7 @@ export interface BaseViewRemovalApi<Data> {
 
 	/**
 	 * Removes every property that is not one of the builder's runtime required fields; see
-	 * `clearOptionalProperties` on the builder. Without configured required fields every
-	 * property is removed.
+	 * `clearOptionalProperties` on the builder. Throws when no required fields are configured.
 	 */
 	clearOptionalProperties(): this;
 }
@@ -1505,12 +1504,27 @@ export function findMissingRequiredFields(actual: object, requiredPaths: Readonl
  *
  * A property whose own name contains a dot (`"odata.type"`) is kept under that full name.
  *
+ * @throws {CeriosBuilderError} with code `REQUIRED_FIELDS_NOT_CONFIGURED` when `requiredPaths` is
+ * `undefined`: no required fields were configured.
  * @internal
  */
 export function pickRequiredRoots<T extends object>(
 	actual: Partial<T>,
-	requiredPaths: ReadonlyArray<string>,
+	requiredPaths: ReadonlySet<string> | undefined,
 ): Partial<T> {
+	if (requiredPaths === undefined) {
+		// Types do not exist at runtime, so without the list there is nothing to tell a required
+		// property from an optional one. Clearing everything would leave build() compiling on an
+		// empty object.
+		throw new CeriosBuilderError(
+			"clearOptionalProperties() keeps the builder's required fields, and none are configured. " +
+				"Pass them to the constructor, super(data, { requiredFields: { id: true, name: true } }), or call " +
+				"setRequiredFields() first. Pass requiredFields: [] to clear every property.",
+			[],
+			[],
+			{ code: "REQUIRED_FIELDS_NOT_CONFIGURED" },
+		);
+	}
 	const kept: Partial<T> = {};
 	for (const path of requiredPaths) {
 		const rootKey = (hasOwnKey(actual, path) ? path : path.split(".")[0]) as keyof T;

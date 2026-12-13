@@ -473,9 +473,11 @@ export abstract class CeriosClassBuilder<T extends object> {
 	/**
 	 * Instance-level required fields that can be populated dynamically.
 	 * This allows adding required fields at runtime via the setRequiredFields method.
+	 * `undefined` until required fields are configured, which `clearOptionalProperties()` tells
+	 * apart from an empty list.
 	 * @private
 	 */
-	private _requiredFields: Set<string> = new Set();
+	private _requiredFields: Set<string> | undefined;
 
 	/**
 	 * Creates a new class builder instance.
@@ -499,9 +501,8 @@ export abstract class CeriosClassBuilder<T extends object> {
 		if (_validators) {
 			this._validators = [..._validators];
 		}
-		if (_requiredFields) {
-			this._requiredFields = new Set(_requiredFields);
-		}
+		// Always an own property, also when undefined, like the other internal fields.
+		this._requiredFields = _requiredFields === undefined ? undefined : new Set(_requiredFields);
 	}
 
 	/**
@@ -593,7 +594,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	protected abstract instantiateBuilder(
 		data: Partial<T>,
 		validators: Array<(obj: Partial<T>) => boolean | string>,
-		requiredFields: ReadonlyArray<ClassPath<T>> | Set<string>,
+		requiredFields: ReadonlyArray<ClassPath<T>> | ReadonlySet<string> | undefined,
 	): this;
 
 	/**
@@ -656,7 +657,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @private
 	 */
 	private validateRequiredFields(): string[] {
-		return findMissingRequiredFields(this._actual, [...this._requiredFields]);
+		return findMissingRequiredFields(this._actual, [...(this._requiredFields ?? [])]);
 	}
 
 	/**
@@ -823,7 +824,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 */
 	clearOptionalProperties(): this {
 		// Keep only properties in the required list; a nested path keeps its root object.
-		return this.createBuilder(pickRequiredRoots(this._actual, [...this._requiredFields]));
+		return this.createBuilder(pickRequiredRoots(this._actual, this._requiredFields));
 	}
 
 	/**

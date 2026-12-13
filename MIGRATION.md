@@ -17,6 +17,17 @@ Version 2.0 removes everything 1.x deprecated and changes the behaviours below. 
 3. **The internal constructor shapes are refused.** `new Builder(data, ["id"])` (required fields as the second argument) and `new Builder(Person, data)` (a class as the first argument of a class builder) throw a `CeriosBuilderError` with code `INVALID_OPTIONS`. Pass `new Builder(data, { requiredFields: ["id"] })`.
 4. **The helper types that served the hand-written builders are removed** ([section 10](#10-removed-helper-types)).
 5. **A validator that throws is reported as a failed validation.** `build()` throws a `CeriosBuilderError` with code `VALIDATION_FAILED`, a `validationErrors` entry `Validator #0 (name) threw: <message>`, and the thrown error as `cause`. In 1.x the thrown error escaped unchanged, so a `catch` that tested for `TypeError` (or any other error type) has to test `error.cause` instead.
+6. **`clearOptionalProperties()` throws when no required fields are configured.** It keeps the properties listed in the runtime `requiredFields`, and types do not exist at runtime. In 1.x a builder without that list lost every property, while `build()` still compiled. It now throws a `CeriosBuilderError` with code `REQUIRED_FIELDS_NOT_CONFIGURED`. Configure the required fields, preferably in the record form that the compiler checks against the type:
+
+   ```typescript
+   class UserBuilder extends CeriosAutoBuilder<User>() {
+   	constructor(data?: Partial<User>) {
+   		super(data, { requiredFields: { id: true, name: true } });
+   	}
+   }
+   ```
+
+   To keep clearing every property, configure an empty list: `super(data, { requiredFields: [] })`.
 
 ## Migrating from the hand-written builders
 

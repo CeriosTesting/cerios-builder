@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuildableThis } from "../../src/auto-builder-core";
+import { CeriosBuilderError } from "../../src/builder-error";
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
 import { BuilderWith, BuilderWithout, InternalBuilderBrand } from "../../src/cerios-builder";
 import { MissingRequiredProperties, RemovedRequiredProperties, RequiredKeys } from "../../src/types";
@@ -23,6 +24,15 @@ class ConstructorRequiredBuilder extends CeriosAutoBuilder<Person>() {
 	static create(): ConstructorRequiredBuilder {
 		return new ConstructorRequiredBuilder({}, { requiredFields: ["name", "address.city"] });
 	}
+}
+
+function captureError(fn: () => unknown): CeriosBuilderError {
+	try {
+		fn();
+	} catch (error) {
+		return error as CeriosBuilderError;
+	}
+	return expect.unreachable("should have thrown");
 }
 
 describe("CeriosAutoBuilder - removeOptionalProperty", () => {
@@ -248,7 +258,7 @@ describe("CeriosAutoBuilder - BuilderWithout", () => {
 			}
 		}
 
-		const builder = new OverridingBuilder({ name: "John", age: 30, email: "j@x.io" });
+		const builder = new OverridingBuilder({ name: "John", age: 30, email: "j@x.io" }, { requiredFields: [] });
 
 		expect(builder.removeRequiredProperty("name").buildPartial()).toEqual({ age: 30, email: "j@x.io" });
 		expect(builder.clearOptionalProperties().buildPartial()).toEqual({});
@@ -268,19 +278,37 @@ describe("CeriosAutoBuilder - clearOptionalProperties", () => {
 		expect(builder.buildPartial()).toEqual({ name: "John", age: 30 });
 	});
 
-	it("clears everything when no required fields are configured", () => {
-		const builder = PersonBuilder.create().name("John").email("j@x.io").clearOptionalProperties();
+	// "Required" means the configured required fields: types do not exist at runtime. Without
+	// them the call would clear everything while build() still compiles, so it refuses.
+	it("throws when no required fields are configured", () => {
+		const builder = PersonBuilder.create().name("John").age(30).email("j@x.io");
+
+		const error = captureError(() => builder.clearOptionalProperties());
+		expect(error).toBeInstanceOf(CeriosBuilderError);
+		expect(error.code).toBe("REQUIRED_FIELDS_NOT_CONFIGURED");
+		expect(error.message).toContain("clearOptionalProperties()");
+		expect(error.message).toContain("setRequiredFields()");
+		expect(error.missingFields).toEqual([]);
+		expect(error.validationErrors).toEqual([]);
+	});
+
+	it("clears everything when the required fields are configured as an empty list", () => {
+		const builder = PersonBuilder.create().setRequiredFields([]).name("John").email("j@x.io").clearOptionalProperties();
 
 		expect(builder.buildPartial()).toEqual({});
 	});
 
-	// Documented behaviour, pinned here: "required" means the configured required fields, not
-	// the type. Types do not exist at runtime, and the returned builder type is unchanged, so
-	// the compile-time check of build() cannot see what was cleared.
-	it("still compiles build() after clearing, and returns an empty object without required fields", () => {
-		const built: Person = PersonBuilder.create().name("John").age(30).email("j@x.io").clearOptionalProperties().build();
+	it("keeps the configured required fields through later setters and removals", () => {
+		const builder = PersonBuilder.create()
+			.setRequiredFields(["name"])
+			.name("John")
+			.email("j@x.io")
+			.removeOptionalProperty("email")
+			.age(30)
+			.clone()
+			.clearOptionalProperties();
 
-		expect(built).toEqual({});
+		expect(builder.buildPartial()).toEqual({ name: "John" });
 	});
 
 	it("keeps a complete object buildable when the required fields are configured", () => {

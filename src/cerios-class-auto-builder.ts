@@ -265,7 +265,7 @@ export function CeriosClassAutoBuilder<T extends object>(
 		protected override instantiateBuilder(
 			data: Partial<T>,
 			validators: Array<(obj: Partial<T>) => boolean | string>,
-			requiredFields: ReadonlyArray<ClassPath<T>> | Set<string>,
+			requiredFields: ReadonlyArray<ClassPath<T>> | ReadonlySet<string> | undefined,
 		): this {
 			return new Proxy(
 				createBuilderCopy(this, {
@@ -274,7 +274,8 @@ export function CeriosClassAutoBuilder<T extends object>(
 					_classConstructor: this.getClassConstructor(),
 					_actual: data,
 					_validators: [...validators],
-					_requiredFields: new Set<string>(requiredFields as Iterable<string>),
+					_requiredFields:
+						requiredFields === undefined ? undefined : new Set<string>(requiredFields as Iterable<string>),
 				}),
 				autoSetterHandler,
 			) as this;

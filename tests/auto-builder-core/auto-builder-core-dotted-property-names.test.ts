@@ -130,12 +130,12 @@ describe("pickRequiredRoots - a property name containing a dot", () => {
 	it("keeps the property under its full name", () => {
 		const state = { "odata.type": "#Entity", odata: "unrelated", note: "n" };
 
-		expect(pickRequiredRoots(state, ["odata.type"])).toEqual({ "odata.type": "#Entity" });
+		expect(pickRequiredRoots(state, new Set(["odata.type"]))).toEqual({ "odata.type": "#Entity" });
 	});
 
 	it("keeps the root object of a nested path", () => {
 		const state = { address: { city: "Utrecht" }, note: "n" };
 
-		expect(pickRequiredRoots(state, ["address.city"])).toEqual({ address: { city: "Utrecht" } });
+		expect(pickRequiredRoots(state, new Set(["address.city"]))).toEqual({ address: { city: "Utrecht" } });
 	});
 });

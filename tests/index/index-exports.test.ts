@@ -142,5 +142,6 @@ describe("public export surface", () => {
 	it("exports the type of CeriosBuilderError's code", () => {
 		expectTypeOf<api.CeriosBuilderError["code"]>().toEqualTypeOf<api.CeriosBuilderErrorCode>();
 		expectTypeOf<"MISSING_REQUIRED_FIELDS">().toExtend<api.CeriosBuilderErrorCode>();
+		expectTypeOf<"REQUIRED_FIELDS_NOT_CONFIGURED">().toExtend<api.CeriosBuilderErrorCode>();
 	});
 });
