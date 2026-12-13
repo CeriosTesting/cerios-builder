@@ -802,18 +802,27 @@ test("free products skip payment", () => {
 
 ## ⬆️ Upgrading from 1.x
 
-2.0 removes what 1.x deprecated and changes a few behaviours. **[MIGRATION.md](MIGRATION.md)** lists every breaking change with a before/after. In short:
+2.0 removes what 1.x deprecated and changes a few behaviours. **[MIGRATION.md](MIGRATION.md)** lists every breaking change with what to do, an upgrade checklist, the other behaviour changes you might notice, and what is new. In short:
+
+The compiler reports these:
 
 - `CeriosBuilder` and `CeriosClassBuilder`, the hand-written builder base classes, are no longer exported. Extend `CeriosAutoBuilder<T>()` or `CeriosClassAutoBuilder(Class)` instead.
-- `static requiredTemplate` and `static requiredDataProperties` throw a `CeriosBuilderError` when the builder is constructed. Pass the fields to the constructor: `super(data, { requiredFields: [...] })`.
 - The helper types that only served the hand-written builders (`BuilderStep`, `BuilderPreset`, `BuilderComposer`, `BuildGate`, `RequiredFieldsTemplate`, `CeriosBrand`, `BuilderType`, their `Class` variants and `InternalBuilderStep`) are removed.
+- TypeScript 5.4 or later is required.
+- A class builder's `addValidator()` validator is typed `Partial<DataPropertiesOnly<Person>>`, without the class's methods, which it never received.
+- A property named like one of the builder's 1.x internal members (`snapshot`, `instantiate`, `_actual`, ...) gets a setter under its own name instead of `<name>Prop`. A property named `asymmetricMatch` or `addInstanceValidator` now gets `<name>Prop`.
+- Required-field paths stop at built-in values, at a type they already passed through, and at 12 levels: `"createdAt.getTime"` no longer compiles.
+- `InternalClassBrand<T>` is now `InternalBuilderBrand<T>`, so `BuilderWith` and the other helper types work on class builders.
+
+These only show when the code runs:
+
+- `static requiredTemplate` and `static requiredDataProperties` throw a `CeriosBuilderError` when the builder is constructed. Pass the fields to the constructor: `super(data, { requiredFields: [...] })`. So do the internal constructor shapes, and a second argument to `CeriosClassAutoBuilder` that is not an options object.
 - A validator that throws is reported as a failed validation, in a `CeriosBuilderError` whose `cause` is the thrown error.
 - `clearOptionalProperties()` throws when the builder has no configured `requiredFields`, instead of removing every property.
-- A class builder's `addValidator()` validator is typed `Partial<DataPropertiesOnly<Person>>`, without the class's methods, which it never received.
-- A class builder's runtime `requiredFields` count a value the class supplies itself, such as a field initializer.
-- Node.js 20 or later and TypeScript 5.4 or later are required (`engines` in `package.json`).
-- A property named like one of the builder's 1.x internal members (`snapshot`, `instantiate`, `_actual`, ...) gets a setter under its own name instead of `<name>Prop`.
 - `JSON.stringify(builder)` throws a `CeriosBuilderError` (`BUILDER_SERIALIZED`) instead of serialising the builder's internal fields: a builder in a request body or log line is a forgotten `.build()`.
+- A class builder's runtime `requiredFields` count a value the class supplies itself, such as a field initializer.
+- A builder has no internal fields at run time (`(builder as any)._actual`); use `buildPartial()`.
+- Node.js 20 or later is required (`engines` in `package.json`).
 
 ## 📚 API Reference
 

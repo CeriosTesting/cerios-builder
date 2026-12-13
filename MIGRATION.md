@@ -1,8 +1,30 @@
 # Migrating to 2.0
 
+2.0 removes everything 1.x deprecated, fixes a number of bugs, and adds the features listed under [New in 2.0](#new-in-20). This page lists every change you might notice:
+
+- [Before you upgrade](#before-you-upgrade): what 2.0 needs, and a checklist.
+- [Breaking changes](#breaking-changes): every change that can make code written for 1.x stop compiling or behave differently. [The first group](#reported-by-typescript) is reported by the compiler; [the second](#noticed-only-at-run-time) shows only when the code runs, so search for it.
+- [Other behaviour changes you might notice](#other-behaviour-changes-you-might-notice): fixes that change a result you can observe, without breaking code that used the builders as documented.
+- [New in 2.0](#new-in-20): additions. Nothing to do unless you want them.
+- [Migrating from the hand-written builders](#migrating-from-the-hand-written-builders): a before/after for each feature of `CeriosBuilder` and `CeriosClassBuilder`, which 2.0 no longer exports.
+
+## Before you upgrade
+
+2.0 needs **Node.js 20 or later** and **TypeScript 5.4 or later**.
+
+1. Upgrade the package and run the compiler. Fix what it reports with the items under [Reported by TypeScript](#reported-by-typescript).
+2. Search for what the compiler cannot see. Each search belongs to an item under [Noticed only at run time](#noticed-only-at-run-time):
+   - `grep -rnE "static (requiredTemplate|requiredDataProperties)" src` (item 9)
+   - `grep -rn "clearOptionalProperties" src`: each of these builders needs runtime `requiredFields` (item 13)
+   - `catch` blocks around a build that test for the error a validator throws, such as `TypeError` (item 12)
+   - `grep -rnE "\._actual|\._requiredFields|\._validators|\._classConstructor" src`: reads of a builder's 1.x internal fields (item 16)
+3. Run your tests. A builder passed to `JSON.stringify` (item 14) or a class builder's required field that the class now supplies (item 15) shows up there.
+
 ## Breaking changes
 
-Version 2.0 removes everything 1.x deprecated and changes the behaviours below. Where a section shows the before/after, the item links to it.
+### Reported by TypeScript
+
+These make code written for 1.x fail to compile, with an error at the place to change.
 
 1. **`CeriosBuilder` and `CeriosClassBuilder` are no longer exported.** Extend the auto builder factories instead ([sections 1–7](#1-basic-builder-drop-the-setter-wrappers)):
 
@@ -13,34 +35,64 @@ Version 2.0 removes everything 1.x deprecated and changes the behaviours below. 
 
    With them go `setProperties`, `setNestedProperty`, `addToArrayProperty`, `getRequiredTemplate` and `CeriosClassBuilder.from(Class, instance)`. A property with one of the first four names now gets a setter under its own name, where 1.x generated `setPropertiesProp` and so on.
 
-2. **`static requiredTemplate` and `static requiredDataProperties` throw.** Constructing a builder that declares (or inherits) one throws a `CeriosBuilderError` with code `INVALID_OPTIONS`. In 1.x these statics were honoured silently ([section 4](#4-static-requiredtemplate--requireddataproperties--constructor-options)).
-3. **The internal constructor shapes are refused.** `new Builder(data, ["id"])` (required fields as the second argument) and `new Builder(Person, data)` (a class as the first argument of a class builder) throw a `CeriosBuilderError` with code `INVALID_OPTIONS`. Pass `new Builder(data, { requiredFields: ["id"] })`.
-4. **The helper types that served the hand-written builders are removed** ([section 10](#10-removed-helper-types)).
-5. **A validator that throws is reported as a failed validation.** `build()` throws a `CeriosBuilderError` with code `VALIDATION_FAILED`, a `validationErrors` entry `Validator #0 (name) threw: <message>`, and the thrown error as `cause`. In 1.x the thrown error escaped unchanged, so a `catch` that tested for `TypeError` (or any other error type) has to test `error.cause` instead.
-6. **`clearOptionalProperties()` throws when no required fields are configured.** It keeps the properties listed in the runtime `requiredFields`, and types do not exist at runtime. In 1.x a builder without that list lost every property, while `build()` still compiled. It now throws a `CeriosBuilderError` with code `REQUIRED_FIELDS_NOT_CONFIGURED`. Configure the required fields, preferably in the record form that the compiler checks against the type:
+2. **The helper types that served the hand-written builders are removed:** `BuilderStep`, `BuilderPreset`, `BuilderComposer`, `BuildGate`, `RequiredFieldsTemplate`, `CeriosBrand`, `BuilderType`, their `Class` variants and `InternalBuilderStep` / `InternalClassBuilderStep`. [Section 10](#10-removed-helper-types) names the replacement for each one.
+3. **TypeScript 5.4 or later is required.** TypeScript 5.3 and older cannot compile the base-builder function pattern (`AutoBuilderBase` / `BuilderExtension`). CI type-checks every release with TypeScript 5.4, 6 and 7.
+4. **A class builder's validator is typed without the class's methods.** An `addValidator()` validator, and one in the constructor's `validators` option, runs before the class is instantiated and receives the collected values. Its parameter is now `Partial<DataPropertiesOnly<Person>>` instead of `Partial<Person>`, so a validator that calls a method of the class no longer compiles. It never had the method at runtime: move the check to `addInstanceValidator()`, which receives the instance. A validator written as a function with a `Partial<Person>` parameter still compiles.
+5. **Properties named like the builder's 1.x internal members get setters under their own names.** In 1.x the builder's internal fields and helpers were ordinary members at runtime, so their names were reserved and a property with one of them got a `Prop`-suffixed setter. A 2.0 builder has no internal members, so `snapshot` is set with `snapshot()` instead of `snapshotProp()`, and the same for `instantiate`, `createBuilder`, `instantiateBuilder`, `getClassConstructor`, `validateRequiredFields`, `runValidators`, `assertValid`, `_actual`, `_requiredFields`, `_validators` and `_classConstructor`. TypeScript reports every `<name>Prop()` call that no longer exists; rename it.
+6. **`asymmetricMatch` and `addInstanceValidator` are reserved names.** A property named `asymmetricMatch` (the name Jest, Playwright and Jasmine use to recognise a matcher) or `addInstanceValidator` (a new class-builder method) is now set with `asymmetricMatchProp()` / `addInstanceValidatorProp()`, like a property named after any other builder member.
+7. **Required-field paths stop earlier.** `Path<T>` and `ClassPath<T>`, the types of the array form of `requiredFields` and of `setRequiredFields()`, no longer continue into a built-in value (`Date`, `RegExp`, `Map`, `Set`, `WeakMap`, `WeakSet`, `Promise`, `ArrayBuffer`, `DataView`, typed arrays) or a function, nor back into a type they already passed through, nor deeper than 12 levels. A path such as `"createdAt.getTime"` compiled in 1.x and does not now; it never named a property the builder could check. In exchange a self-referencing type (`interface Category { parent?: Category }`) compiles, where 1.x failed with `TS2589`.
+8. **The class builders' brand is the object builders' brand.** `InternalClassBrand<T>` is now the same type as `InternalBuilderBrand<T>`, which is what lets `BuilderWith` and the other helper types work on class builders. Only code that looks inside the brand is affected: the `__classBuilderBrand` property no longer exists, and a conditional type that tests for `InternalBuilderBrand<...>` now matches class builders too. Use `BuilderWith` instead of reading the brand.
 
-   ```typescript
-   class UserBuilder extends CeriosAutoBuilder<User>() {
-   	constructor(data?: Partial<User>) {
-   		super(data, { requiredFields: { id: true, name: true } });
-   	}
-   }
-   ```
+### Noticed only at run time
 
-   To keep clearing every property, configure an empty list: `super(data, { requiredFields: [] })`.
+These compile unchanged. Search for them before upgrading (see the [checklist](#before-you-upgrade)).
 
-7. **A class builder's validator is typed without the class's methods.** An `addValidator()` validator, and one in the constructor's `validators` option, runs before the class is instantiated and receives the collected values. Its parameter is now `Partial<DataPropertiesOnly<Person>>` instead of `Partial<Person>`, so a validator that calls a method of the class no longer compiles. It never had the method at runtime: move the check to `addInstanceValidator()`, which receives the instance. A validator written as a function with a `Partial<Person>` parameter still compiles.
-8. **`JSON.stringify(builder)` throws.** In 1.x it produced the builder's internal fields (`{"_actual":{...},"_validators":[]}`), so a request body or log line built from a builder with a forgotten `.build()` went out without any error. It now throws a `CeriosBuilderError` with code `BUILDER_SERIALIZED`. Serialise `builder.build()`, or `builder.buildPartial()` for what has been set so far. A `toJSON()` method your builder subclass declares itself is still used. Test frameworks are not affected: Vitest, Jest, Playwright and Jasmine do not call `toJSON` when they print a failing value, and `console.log(builder)` does not either.
+9. **`static requiredTemplate` and `static requiredDataProperties` throw.** Constructing a builder that declares (or inherits) one throws a `CeriosBuilderError` with code `INVALID_OPTIONS`. In 1.x these statics were honoured silently, and neither TypeScript nor a lint rule reports them now ([section 4](#4-static-requiredtemplate--requireddataproperties--constructor-options)).
+10. **The internal constructor shapes are refused.** `new Builder(data, ["id"])` (required fields as the second argument) and `new Builder(Person, data)` (a class as the first argument of a class builder) throw a `CeriosBuilderError` with code `INVALID_OPTIONS`. Pass `new Builder(data, { requiredFields: ["id"] })`.
+11. **`CeriosClassAutoBuilder` checks its second argument.** 2.0 gives the factory an options object, `CeriosClassAutoBuilder(Class, { construct })`. A second argument that is not such an object (an array of keys, as an early version took), or one with an unknown key, throws a `CeriosBuilderError` with code `INVALID_OPTIONS` where the builder class is declared. 1.x ignored anything after the class. TypeScript already rejected it, so only code that bypasses the compiler is affected: remove the argument.
+12. **A validator that throws is reported as a failed validation.** `build()` throws a `CeriosBuilderError` with code `VALIDATION_FAILED`, a `validationErrors` entry `Validator #0 (name) threw: <message>`, and the thrown error as `cause`. The other validators still run. In 1.x the thrown error escaped unchanged, so a `catch` that tested for `TypeError` (or any other error type) has to test `error.cause` instead. This applies to `addInstanceValidator()` validators too.
+13. **`clearOptionalProperties()` throws when no required fields are configured.** It keeps the properties listed in the runtime `requiredFields`, and types do not exist at runtime. In 1.x a builder without that list lost every property, while `build()` still compiled. It now throws a `CeriosBuilderError` with code `REQUIRED_FIELDS_NOT_CONFIGURED`. Configure the required fields, preferably in the record form that the compiler checks against the type:
 
-9. **Node.js 20 or later and TypeScript 5.4 or later are required.** `package.json` now declares `"engines": { "node": ">=20" }`; 1.x declared nothing. CI tests on Node 20, 22, 24 and 26 and type-checks with TypeScript 5.4, 6 and 7. TypeScript 5.3 and older cannot compile the base-builder function pattern (`AutoBuilderBase` / `BuilderExtension`). npm and pnpm only warn about an unsupported Node version unless `engine-strict` is set; Yarn 1 refuses to install.
+    ```typescript
+    class UserBuilder extends CeriosAutoBuilder<User>() {
+    	constructor(data?: Partial<User>) {
+    		super(data, { requiredFields: { id: true, name: true } });
+    	}
+    }
+    ```
 
-10. **A class builder's runtime required fields count what the class supplies.** A required field the builder did not set is looked up on the instance before it is reported as missing, so a field initializer (`status = "open"`) or a value the constructor derives satisfies it. A build that threw `MISSING_REQUIRED_FIELDS` for such a field now succeeds. In that case the class is constructed before the build fails or succeeds, where 1.x failed without constructing it; if the constructor throws, the missing fields are reported with its error as `cause`.
+    To keep clearing every property, configure an empty list: `super(data, { requiredFields: [] })`.
 
-11. **Properties named like the builder's 1.x internal members get setters under their own names.** In 1.x the builder's internal fields and helpers were ordinary members at runtime, so their names were reserved and a property with one of them got a `Prop`-suffixed setter. Since 2.0 a builder has no internal members, and these properties get setters under their own names: `snapshot` is set with `snapshot()` instead of `snapshotProp()`, and the same for `instantiate`, `createBuilder`, `instantiateBuilder`, `getClassConstructor`, `validateRequiredFields`, `runValidators`, `assertValid`, `_actual`, `_requiredFields`, `_validators` and `_classConstructor`. TypeScript reports every `<name>Prop()` call that no longer exists; rename it. Code that read a builder's internal fields at runtime (`(builder as any)._actual`) no longer finds them: use `buildPartial()`.
+14. **`JSON.stringify(builder)` throws.** In 1.x it produced the builder's internal fields (`{"_actual":{...},"_validators":[]}`), so a request body or log line built from a builder with a forgotten `.build()` went out without any error. It now throws a `CeriosBuilderError` with code `BUILDER_SERIALIZED`. Serialise `builder.build()`, or `builder.buildPartial()` for what has been set so far. A `toJSON()` method your builder subclass declares itself is still used. Test frameworks are not affected: Vitest, Jest, Playwright and Jasmine do not call `toJSON` when they print a failing value, and `console.log(builder)` does not either.
+15. **A class builder's runtime required fields count what the class supplies.** A required field the builder did not set is looked up on the instance before it is reported as missing, so a field initializer (`status = "open"`) or a value the constructor derives satisfies it. A build that threw `MISSING_REQUIRED_FIELDS` for such a field now succeeds. In that case the class is constructed before the build fails or succeeds, where 1.x failed without constructing it; if the constructor throws, the missing fields are reported with its error as `cause`. A builder that sets every required field is checked as before.
+16. **A builder has no internal fields at run time.** Code that read them (`(builder as any)._actual`) now gets the generated setter for a property of that name instead of the data: use `buildPartial()`. A builder method detached from its builder (`const { build } = builder; build()`) throws a `TypeError` that says so.
+17. **Node.js 20 or later is required.** `package.json` now declares `"engines": { "node": ">=20" }`; 1.x declared nothing. CI tests every release on Node 20, 22, 24 and 26. npm and pnpm only warn about an unsupported Node version unless `engine-strict` is set; Yarn 1 refuses to install.
 
-12. **`CeriosClassAutoBuilder` checks its second argument.** 2.0 gives the factory an options object, `CeriosClassAutoBuilder(Class, { construct })` (see [New in 2.0](#new-in-20)). A second argument that is not such an object (an array of keys, as an early version took), or one with an unknown key, now throws a `CeriosBuilderError` with code `INVALID_OPTIONS` where the builder class is declared. In 1.x anything after the class was ignored. TypeScript already rejected it, so only code that bypasses the compiler is affected: remove the argument.
+## Other behaviour changes you might notice
 
-13. **The class builders' brand is the object builders' brand.** `InternalClassBrand<T>` is now the same type as `InternalBuilderBrand<T>`, which is what lets `BuilderWith` and the other helper types work on class builders (see [New in 2.0](#new-in-20)). Types only, and only code that looks inside the brand is affected: the `__classBuilderBrand` property no longer exists, and a conditional type that tests for `InternalBuilderBrand<...>` now matches class builders too. Use `BuilderWith` / `ClassBuilderWith` instead of reading the brand.
+Each of these fixes a problem, but changes a result that code or a test could observe. Code that used the builders as documented needs no change.
+
+- **Builders keep their own copy of what they are given.** A value passed to a setter, the seed object passed to the constructor, and the object handed to a validator are deep-copied. Changing an array after `.tags(tags)` no longer changes the builder, and a validator that sorts its argument in place no longer changes it either. Two properties set to the same object are built as two equal objects, no longer as one shared object. Each setter call makes one extra deep copy of its value.
+- **Built-in values come out of `build()` working.** Binary data (`Buffer`, typed arrays, `DataView`, `ArrayBuffer`), `URL` and `URLSearchParams` are copied into working, independent values; 1.x rebuilt them as empty objects that threw when used. An `Error` keeps its `message`, `stack` and `cause`. A value that cannot be copied is now shared between the builder and the built object instead of being broken: `Promise`, `WeakMap`, `WeakSet`, `WeakRef`, `SharedArrayBuffer`, `Blob`, `FormData`, `Headers`, `Request`, `Response`, `AbortController`, `AbortSignal`, `ReadableStream`, `WritableStream`.
+- **A subclass of a built-in keeps its class, and arrays keep their holes.** A class extending `Array`, `Map`, `Set`, `Date`, `RegExp`, `URL` or `URLSearchParams` comes out as that class with its methods, where 1.x gave the plain built-in. `[1, , 3]` stays sparse: `toEqual` treats it as before, `toStrictEqual` no longer equals a dense array with `undefined` in the hole.
+- **`buildDeepFrozen()` and `buildDeepSealed()` reach into `Map` and `Set`.** The objects stored in them are frozen or sealed too. Typed arrays, `DataView`s and the values that cannot be copied are left as they are: JavaScript refuses to freeze typed arrays, and the caller still holds the same uncopyable object.
+- **Symbol-keyed values are carried through.** 1.x dropped a value under a symbol key from nested values, seed data, `from()`, `clone()` and every build. Enumerable symbol keys are kept now.
+- **A required field with a dot in its own name works.** `requiredFields: { "odata.type": true }` refers to the property named `odata.type` when the builder holds one, and is read as a nested path otherwise. In 1.x such a property was always reported missing, and `clearOptionalProperties()` dropped it.
+- **A builder is no longer mistaken for a Jest matcher.** `expect(actual).toEqual(builder)` with a forgotten `.build()` passed in Jest, Playwright and Jasmine for any `actual` (Vitest was not affected). It now fails with the framework's normal "not equal" message.
+- **Every error is a `CeriosBuilderError` with a `code`.** Invalid constructor options and an unsafe property key (`__proto__`) threw a plain `Error`; they throw a `CeriosBuilderError` with the same message now, which is still `instanceof Error`. The message for missing required fields, and the one for a validator that returned `false`, gained a hint at the end. Each message still starts with the same text, and `missingFields` and `validationErrors` are unchanged; only a test that compares the whole message exactly needs updating.
+- **Editor text reads better.** Hovers and build errors show `BuilderWithProperty<UserBuilder, User, "id">` where 1.x showed `InternalBuilderStep<...>`, and `build()` inside your own builder method names the properties (`RequiredPropertiesNotSet<"id" | "name", this, ...>`) instead of a truncated type.
+- **Setters and builds are faster:** a copy-on-write step copies fewer properties.
+
+## New in 2.0
+
+- **`construct`: build any class.** `CeriosClassAutoBuilder(Point, { construct: (data) => new Point(data.x ?? 0, data.y ?? 0) })` builds a class whose constructor does not take one data object: positional parameters, required arguments, an abstract base class. `construct` receives a copy of the values set so far and returns the instance; nothing is assigned afterwards. Types: `ClassAutoBuilderOptions<T>`, `ClassConstructFunction<T>`. See [Making the instance yourself](README.md#making-the-instance-yourself-construct).
+- **One set of helper types.** `BuilderWith`, `BuilderWithout`, `BuilderWithProperty` and `BuilderComposerFromFactory` work on class builders too. On a class builder the keys are its data properties, and `BuilderWith<PersonBuilder>` means every data property. The `Class` names (`ClassBuilderWith`, ...) give the same types and stay, without deprecation. `AutoBuilderBase` / `ClassAutoBuilderBase` and the other pairs that take the type being built rather than a builder stay two types: a class type cannot be told apart from an object type.
+- **`CeriosBuilderError.code`** says what failed: `MISSING_REQUIRED_FIELDS`, `VALIDATION_FAILED`, `INVALID_OPTIONS`, `UNSAFE_PROPERTY_KEY`, `READ_ONLY_ACCESSOR`, `REQUIRED_FIELDS_NOT_CONFIGURED` or `BUILDER_SERIALIZED` (type `CeriosBuilderErrorCode`). The constructor takes an optional fourth argument, `{ code, cause }` (type `CeriosBuilderErrorOptions`).
+- **`addInstanceValidator()`** on class builders: a validator that receives the built instance, so it can call methods and read getters.
+- **`setProperty(key, value)`** on both auto builders, typed like a generated setter: for a symbol key, a property named like a `Prop` setter (`buildProp`), or a key computed in a custom method.
+- **`builderClone`**: a symbol under which a class with `#private` fields (or other state the builder cannot copy) provides its own copy method.
+- **`BuilderWithout`**: the return type for a custom method that removes properties, the counterpart of `BuilderWith`. Base-builder functions can call `removeRequiredProperty()` and `clearOptionalProperties()` in shared methods.
+- **Types that did not work in 1.x do now:** self-referencing types; properties with a numeric key, which get a setter (`builder[0](...)`); functions with parameters on the result of `buildDeepFrozen()` (`frozen.callback("x")`, `frozen.map.get("k")`); and a required property that allows `null`, which may be left out of the record form of `requiredFields` so that `null` is accepted.
 
 ## Migrating from the hand-written builders
 
@@ -327,9 +379,9 @@ These helper types were deprecated in 1.x and are removed in 2.0. Each one has a
 | `UserBuilder & BuildGate<User>`                            | `BuilderWith<UserBuilder>`                                                    |
 | `RequiredFieldsTemplate<User>`                             | `RequiredFieldsRecord<User>`, or `ReadonlyArray<Path<User>>` for nested paths |
 | `CeriosBrand<T>`, `BuilderType<B>`                         | `BuilderWith` / `BuilderComposerFromFactory`                                  |
-| `ClassBuilderStep`, `ClassBuilderPreset`, `ClassBuildGate` | `ClassBuilderWith`                                                            |
-| `ClassBuilderComposer`                                     | `ClassBuilderComposerFromFactory`                                             |
-| `CeriosClassBrand<T>`                                      | `ClassBuilderWith` / `ClassBuilderComposerFromFactory`                        |
+| `ClassBuilderStep`, `ClassBuilderPreset`, `ClassBuildGate` | `BuilderWith` (or `ClassBuilderWith`, the same type)                          |
+| `ClassBuilderComposer`                                     | `BuilderComposerFromFactory` (or `ClassBuilderComposerFromFactory`)           |
+| `CeriosClassBrand<T>`                                      | `BuilderWith` / `BuilderComposerFromFactory`                                  |
 | `InternalBuilderStep` / `InternalClassBuilderStep`         | `BuilderWithProperty` / `ClassBuilderWithProperty` (the same type)            |
 
 You never need to write `BuilderWithProperty` yourself: it is the type a generated setter returns, shown in hovers and in the too-early `build()` error ("a `UserBuilder` with `id` set"). Annotate your own methods with `BuilderWith`.
