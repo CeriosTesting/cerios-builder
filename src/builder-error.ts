@@ -65,6 +65,8 @@ export class CeriosBuilderError extends Error {
  * - `"READ_ONLY_ACCESSOR"`: a value was set for a class's getter-only accessor.
  * - `"REQUIRED_FIELDS_NOT_CONFIGURED"`: `clearOptionalProperties()` was called on a builder without
  *   configured required fields, so it cannot tell which properties to keep.
+ * - `"BUILDER_SERIALIZED"`: a builder was passed to `JSON.stringify`, which usually means a
+ *   `.build()` is missing.
  */
 export type CeriosBuilderErrorCode =
 	| "MISSING_REQUIRED_FIELDS"
@@ -72,7 +74,8 @@ export type CeriosBuilderErrorCode =
 	| "INVALID_OPTIONS"
 	| "UNSAFE_PROPERTY_KEY"
 	| "READ_ONLY_ACCESSOR"
-	| "REQUIRED_FIELDS_NOT_CONFIGURED";
+	| "REQUIRED_FIELDS_NOT_CONFIGURED"
+	| "BUILDER_SERIALIZED";
 
 /**
  * The optional fourth argument of the {@link CeriosBuilderError} constructor.

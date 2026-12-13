@@ -84,7 +84,7 @@ export const RESERVED_BUILDER_NAMES = [
 	"__lookupGetter__",
 	"__lookupSetter__",
 	// Not real members: intercepted by the proxy so `await builder` resolves with the
-	// builder and `JSON.stringify(builder)` does not pick up a setter function.
+	// builder and `JSON.stringify(builder)` throws instead of serialising the builder.
 	"then",
 	"toJSON",
 	// Not a real member either. Jest, Playwright and Jasmine treat any value whose
@@ -968,6 +968,22 @@ export function createBuilderCopy<S extends object>(source: S, internals: Record
 }
 
 /**
+ * The `toJSON` a builder answers with: `JSON.stringify` calls it, so serialising a builder
+ * throws instead of producing the builder's internal fields. Test frameworks (Vitest, Jest,
+ * Playwright, Jasmine) do not call `toJSON` when they print a value.
+ * @internal
+ */
+function refuseSerialization(): never {
+	throw new CeriosBuilderError(
+		"A builder was passed to JSON.stringify, so a .build() is probably missing. " +
+			"Serialise the built object (builder.build()) or what has been set so far (builder.buildPartial()).",
+		[],
+		[],
+		{ code: "BUILDER_SERIALIZED" },
+	);
+}
+
+/**
  * Proxy handler shared by both auto builders. Real members always win; any other
  * accessed name becomes a bare property setter that delegates to the inherited
  * (hidden) `setProperty`, so copy-on-write re-proxies through `this.constructor`.
@@ -982,12 +998,17 @@ export const autoSetterHandler: ProxyHandler<object> = {
 		// Reserved names are checked before `prop in target` so this branch stays the single
 		// source of truth: a name is reserved because the list says so, not because it happens
 		// to resolve on the prototype chain today. `SetterName` is derived from the same list,
-		// so the generated types and this runtime can never disagree. `then`, `toJSON` and
-		// `asymmetricMatch` are the entries with no backing member; `Reflect.get` returns
-		// undefined for them, which is exactly what makes `await builder` resolve,
-		// `JSON.stringify` skip them, and test frameworks see a plain object.
+		// so the generated types and this runtime can never disagree. `then` and
+		// `asymmetricMatch` are entries with no backing member; `Reflect.get` returns
+		// undefined for them, which is exactly what makes `await builder` resolve and test
+		// frameworks see a plain object.
 		// `auto-builder-core-reserved-names.test.ts` fails if a member escapes the list.
 		if (RESERVED_SET.has(prop)) {
+			// A builder has no JSON form: JSON.stringify reaching one is a forgotten .build().
+			// A toJSON the builder subclass declares itself still wins.
+			if (prop === "toJSON" && !("toJSON" in target)) {
+				return refuseSerialization;
+			}
 			return Reflect.get(target, prop, receiver);
 		}
 		// Subclass custom methods and own fields are not reserved but must still win.

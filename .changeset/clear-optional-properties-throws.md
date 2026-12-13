@@ -14,5 +14,3 @@ UserBuilder.create().id("1").name("Alice").clearOptionalProperties().build();
 ```
 
 Configure the required fields, preferably in the record form that the compiler checks against the type: `super(data, { requiredFields: { id: true, name: true } })`. To keep clearing every property, configure an empty list: `requiredFields: []`.
-
-`JSON.stringify(builder)` no longer shows `"_requiredFields":{}` for a builder without required fields.

@@ -74,9 +74,10 @@ describe("CeriosClassAutoBuilder - proxy edge cases", () => {
 		expect(resolved.buildPartial()).toEqual({ id: "1" });
 	});
 
-	it("should not throw on JSON.stringify", () => {
+	it("refuses JSON.stringify, which points at a missing build()", () => {
 		const builder = SimpleBuilder.create().id("1");
-		expect(() => JSON.stringify(builder)).not.toThrow();
+		expect(() => JSON.stringify(builder)).toThrow("A builder was passed to JSON.stringify");
+		expect(JSON.stringify(builder.buildPartial())).toBe('{"id":"1"}');
 	});
 
 	it("is not mistaken for an asymmetric matcher by Jest-style test frameworks", () => {

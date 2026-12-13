@@ -103,9 +103,12 @@ describe("auto builder reserved names", () => {
 		const memberless = [...RESERVED_BUILDER_NAMES].filter((name) => RESERVED_WITHOUT_MEMBER.has(name));
 		const withMember = [...RESERVED_BUILDER_NAMES].filter((name) => !RESERVED_WITHOUT_MEMBER.has(name));
 
-		for (const name of memberless) {
+		for (const name of memberless.filter((memberlessName) => memberlessName !== "toJSON")) {
 			expect(builder[name]).toBeUndefined();
 		}
+		// Not a member either, but answered with a function that refuses serialisation.
+		expect(builder.toJSON).toBeTypeOf("function");
+		expect(builder.toJSON).toBe(builder.toJSON);
 		for (const name of withMember) {
 			// A setter would be a fresh 1-arg arrow function on every access; a real member
 			// is stable across accesses.
