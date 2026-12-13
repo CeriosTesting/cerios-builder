@@ -77,7 +77,7 @@ export type ClassAutoSetters<T extends object> = ClassSetterMaps<T, T>;
  */
 export interface ClassAutoBuilderApi<T extends object>
 	extends
-		BuilderTargetMarker<T>,
+		BuilderTargetMarker<T, WritableDataProperties<T>>,
 		CommonAutoBuilderApi<
 			T,
 			DataPropertiesOnly<T> & object,
@@ -192,7 +192,7 @@ export type ClassAutoBuilderBase<TBase extends object> = abstract new (
 	// oxlint-disable-next-line typescript/no-explicit-any -- the canonical mixin constraint; `any[]` keeps every concrete auto-builder constructor assignable
 	...args: any[]
 ) => ClassSetterMaps<TBase, { [K in keyof TBase]-?: NonNullable<TBase[K]> }> &
-	BuilderTargetMarker<TBase> &
+	BuilderTargetMarker<TBase, WritableDataProperties<TBase>> &
 	Pick<ClassAutoBuilderApi<TBase>, "buildPartial" | "buildUnsafe" | "buildWithoutCompileTimeValidation"> &
 	BaseViewRemovalApi<DataPropertiesOnly<TBase>> & {
 		/** Creates an independent copy of the builder with deep-cloned state. */

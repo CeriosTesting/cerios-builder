@@ -16,9 +16,20 @@ declare const __target: unique symbol;
  *
  * @internal
  */
-export interface BuilderTargetMarker<T> {
+export interface BuilderTargetMarker<T, Complete = T> {
 	readonly [__target]?: T;
+	/**
+	 * The values a builder holds once every property is set: `T` for an object builder, the
+	 * writable data properties for a class builder. The same shape the build gate checks.
+	 */
+	readonly [__complete]?: Complete;
 }
+
+/**
+ * Unique symbol keying the phantom "values of a complete builder" marker.
+ * @internal
+ */
+declare const __complete: unique symbol;
 
 /**
  * Reads the target type out of a builder type by indexed access. Uses `& {}` (an
@@ -26,6 +37,17 @@ export interface BuilderTargetMarker<T> {
  * @internal
  */
 export type TargetOfMarker<B extends BuilderTargetMarker<object>> = B[typeof __target] & {};
+
+/**
+ * Reads the values of a complete builder out of a builder type, by indexed access like
+ * {@link TargetOfMarker}.
+ *
+ * Unlike a key union read from `this` (`keyof TargetOfMarker<this>`), this resolves inside a
+ * builder method: TypeScript checks a value against `this[K]` through `this`'s constraint, the
+ * builder class. So `BuilderWith<this>` can be checked where it is written.
+ * @internal
+ */
+export type CompleteOfMarker<B extends BuilderTargetMarker<object>> = B[typeof __complete] & {};
 
 /**
  * Helper to extract only data properties (exclude methods) from a class type.

@@ -176,15 +176,16 @@ class AddressBuilder extends CeriosAutoBuilder<Address>() {
 
 Pick the form by **where the method lives**, then list the **keys it sets** (leave them out when it sets every key):
 
-| Where the method lives                                                                        | Return type                                                                                                                     |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `static` factory, nothing preset                                                              | `AddressBuilder`                                                                                                                |
-| `static` factory, some keys preset                                                            | `BuilderWith<AddressBuilder, "country">`                                                                                        |
-| `static` factory, every key preset                                                            | `BuilderWith<AddressBuilder>`                                                                                                   |
-| Instance method                                                                               | `BuilderWith<this, "city", AddressBuilder>` (several keys: `"city" \| "street"`)                                                |
-| Shared method in a [base-builder function](#sharing-custom-methods-the-base-builder-function) | `BuilderWith<this, "tags">`, the only place without the class, since there is no class to name                                  |
-| Instance method that removes keys                                                             | `BuilderWithout<this, "name", AddressBuilder>`, see [Removing in a custom method](#removing-in-a-custom-method)                 |
-| Class builders                                                                                | the same types; on a class builder the keys are its data properties, and `BuilderWith<PersonBuilder>` means every data property |
+| Where the method lives                                                                        | Return type                                                                                                                                       |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `static` factory, nothing preset                                                              | `AddressBuilder`                                                                                                                                  |
+| `static` factory, some keys preset                                                            | `BuilderWith<AddressBuilder, "country">`                                                                                                          |
+| `static` factory, every key preset                                                            | `BuilderWith<AddressBuilder>`                                                                                                                     |
+| Instance method                                                                               | `BuilderWith<this, "city", AddressBuilder>` (several keys: `"city" \| "street"`)                                                                  |
+| Instance method that sets every key                                                           | `BuilderWith<this>`                                                                                                                               |
+| Shared method in a [base-builder function](#sharing-custom-methods-the-base-builder-function) | `BuilderWith<this, "tags">`, the only place without the class, since there is no class to name                                                    |
+| Instance method that removes keys                                                             | `BuilderWithout<this, "name", AddressBuilder>`, see [Removing in a custom method](#removing-in-a-custom-method)                                   |
+| Class builders                                                                                | the same types; on a class builder the keys are its data properties, and `BuilderWith<PersonBuilder>` means every data property that has a setter |
 
 - **Static factories start with the class**: there is no `this` yet, so the chain starts empty.
 - **Instance methods start with `this`**: `this` keeps everything set earlier in the chain. Naming the class there instead would return a plain `AddressBuilder` and discard that, so `build()` would stop compiling.

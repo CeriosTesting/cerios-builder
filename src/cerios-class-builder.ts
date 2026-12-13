@@ -351,7 +351,7 @@ export type ClassPath<T> = PathImpl<T>;
  * `BuilderWith<this, K>` can resolve what the builder builds. Adds no runtime members.
  */
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging -- phantom type-only marker, no runtime members
-export interface CeriosClassBuilder<T extends object> extends BuilderTargetMarker<T> {}
+export interface CeriosClassBuilder<T extends object> extends BuilderTargetMarker<T, WritableDataProperties<T>> {}
 
 /**
  * What a class builder holds: the object builder's state plus the class it builds.

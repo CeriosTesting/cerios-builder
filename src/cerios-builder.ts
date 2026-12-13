@@ -20,6 +20,7 @@ import {
 	RemovedRequiredProperties,
 	RequiredFieldsRecord,
 	RequiredKeys,
+	CompleteOfMarker,
 	SettableKeysOf,
 	TargetOfMarker,
 	UnionToIntersection,
@@ -100,7 +101,14 @@ type BuilderTargetOf<B> =
  * builder and the keys the method sets.
  *
  * Works for both auto builders. On a class builder (`CeriosClassAutoBuilder(Person)`) the keys
- * are its data properties, and leaving them out means every data property, never a method.
+ * are its data properties, and leaving them out means every data property that has a setter:
+ * never a method, a `readonly` field or a getter.
+ *
+ * Without keys it means what `build()` checks: a builder with every required property set.
+ * That form also works in an instance method, as `BuilderWith<this>`. When such a method misses
+ * a property, TypeScript cannot name it there: the error ends in "'this[unique symbol]' could be
+ * instantiated with an arbitrary type". The same check on the class (`BuilderWith<YourBuilder>`)
+ * names it.
  *
  * Use root keys only. A method that changes a nested value sets its *root* property, so a
  * method updating `meta.note` through `this.meta({ ... })` returns `BuilderWith<this, "meta">`.
@@ -112,7 +120,7 @@ type BuilderTargetOf<B> =
  *
  * @template B - The builder type returned (a concrete builder class, or `this` inside a method)
  * @template S - The keys this method sets. Omit to mean "every key" (fully buildable); for a
- * class builder, every data property.
+ * class builder, every data property that has a setter.
  * @template KeysFrom - The builder class whose properties `S` is checked against and suggested
  * from. Defaults to `B`; pass the class when `B` is `this`, which `B` must extend.
  *
@@ -126,14 +134,33 @@ type BuilderTargetOf<B> =
  *   static createComplete(): BuilderWith<AddressBuilder> { ... }
  *
  *   inRotterdam(): BuilderWith<this, "city", AddressBuilder> { return this.city("Rotterdam"); }
+ *   complete(): BuilderWith<this> { return this.country("NL").street("Main St").city("Rotterdam"); }
  * }
  * ```
  */
 export type BuilderWith<
 	B extends KeysFrom,
-	S extends keyof TargetOfMarker<KeysFrom> = SettableKeysOf<B>,
+	S extends keyof TargetOfMarker<KeysFrom> | EveryProperty = EveryProperty,
 	KeysFrom extends BuilderTargetMarker<object> = B,
-> = B & BuilderWithBrand<TargetOfMarker<KeysFrom>, S>;
+> = B &
+	([S] extends [EveryProperty]
+		? InternalBuilderBrand<CompleteOfMarker<KeysFrom>>
+		: BuilderWithBrand<TargetOfMarker<KeysFrom>, Exclude<S, EveryProperty>>);
+
+/**
+ * Unique symbol behind {@link EveryProperty}.
+ * @internal
+ */
+declare const __everyProperty: unique symbol;
+
+/**
+ * The keys `BuilderWith` uses when none are given: every property, as a complete builder holds
+ * them. A marker instead of the key union, because the key union of `this` (in an instance
+ * method) cannot be listed, so `BuilderWith<this>` never compiled. The values of a complete
+ * builder can be: see {@link CompleteOfMarker}.
+ * @internal
+ */
+type EveryProperty = typeof __everyProperty;
 
 /**
  * The return type of a custom builder method that removes properties - the counterpart of
