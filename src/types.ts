@@ -1,26 +1,4 @@
 /**
- * Helper type to extract the builder type from a builder instance.
- * This is useful when you want to accept a builder with some fields already set
- * without manually specifying which fields are set.
- *
- * @deprecated Prefer `BuilderComposerFromFactory` (or `ClassBuilderComposerFromFactory`)
- * for callback-based APIs. This alias remains for backward compatibility.
- *
- * @template B - A builder instance type
- *
- * @example
- * ```typescript
- * import { BuilderComposerFromFactory } from "@cerios/cerios-builder";
- *
- * // Preferred modern pattern:
- * function withAddressDefaults(
- *   builderFn: BuilderComposerFromFactory<typeof AddressBuilder.createWithDefaults>
- * ) { ... }
- * ```
- */
-export type BuilderType<B> = B;
-
-/**
  * Unique symbol keying the phantom "what does this builder build" marker.
  * Never present at runtime - the property is declared optional and never assigned.
  * @internal

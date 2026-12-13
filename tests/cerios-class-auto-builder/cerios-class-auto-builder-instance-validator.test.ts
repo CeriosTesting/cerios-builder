@@ -4,7 +4,6 @@ import { BuilderExtension } from "../../src/auto-builder-core";
 import { CeriosBuilderError } from "../../src/builder-error";
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
 import { CeriosClassAutoBuilder, ClassAutoBuilderBase } from "../../src/cerios-class-auto-builder";
-import { CeriosClassBuilder } from "../../src/cerios-class-builder";
 
 type OrderLine = { price: number };
 
@@ -290,27 +289,6 @@ describe("addInstanceValidator", () => {
 		// @ts-expect-error - a plain-object builder has no instance to validate
 		expect(builder.addInstanceValidator).toBeUndefined();
 	});
-
-	it("works on the deprecated CeriosClassBuilder", () => {
-		class LegacyOrderBuilder extends CeriosClassBuilder<Order> {
-			static create(): LegacyOrderBuilder {
-				return new LegacyOrderBuilder(Order);
-			}
-
-			lines(value: OrderLine[]): this {
-				return this.setProperty("lines", value);
-			}
-
-			discount(value: number): this {
-				return this.setProperty("discount", value);
-			}
-		}
-
-		const builder = LegacyOrderBuilder.create().addInstanceValidator(totalIsNotNegative).lines([]).discount(3);
-
-		expect(() => builder.buildWithoutCompileTimeValidation()).toThrow("Total must not be negative");
-	});
-
 	it("reports an error thrown by the validator as a failed validation, like addValidator()", () => {
 		const builder = OrderBuilder.create().addInstanceValidator(totalIsNotNegative);
 

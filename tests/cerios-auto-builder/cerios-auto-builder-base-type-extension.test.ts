@@ -46,7 +46,7 @@ function BasePostRequestBuilder<TBuilder extends AutoBuilderBase<BasePostRequest
 
 		// oxlint-disable-next-line typescript/explicit-function-return-type -- deliberately inferred: the test locks the base-flavored brand this produces
 		untitled() {
-			// Inferred return type: the base view's BuilderStep, which brands title as the
+			// Inferred return type: the base view's BuilderWithProperty, which brands title as the
 			// base type's *optional* flavor - it does not count toward a derived gate that
 			// strengthens title to required.
 			return this.title("Untitled");

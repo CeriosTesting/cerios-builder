@@ -1,10 +1,7 @@
-// oxlint-disable typescript/no-deprecated -- the hand-written builders are covered on purpose
 import { describe, expect, it } from "vitest";
 
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
-import { BuilderStep, CeriosBuilder } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import { CeriosClassBuilder, ClassBuilderStep, ClassConstructor } from "../../src/cerios-class-builder";
 
 type Address = { city: string };
 
@@ -35,62 +32,6 @@ class Person {
 class PersonBuilder extends CeriosClassAutoBuilder(Person) {
 	static create(): PersonBuilder {
 		return new PersonBuilder();
-	}
-}
-
-class HandWrittenUserBuilder extends CeriosBuilder<User> {
-	constructor(
-		data: Partial<User> = {},
-		requiredFields?: ReadonlyArray<"name" | "tags" | "address" | "address.city">,
-		validators?: Array<(obj: Partial<User>) => boolean | string>,
-	) {
-		super(data, requiredFields, validators);
-	}
-
-	tags(value: string[]): BuilderStep<this, User, "tags"> {
-		return this.setProperty("tags", value);
-	}
-
-	nameAndTags(name: string, tags: string[]): BuilderStep<this, User, "name" | "tags"> {
-		return this.setProperties({ name, tags });
-	}
-
-	city(value: Address): BuilderStep<this, User, "address"> {
-		return this.setNestedProperty("address", value);
-	}
-
-	tag(value: string): BuilderStep<this, User, "tags"> {
-		return this.addToArrayProperty("tags", value);
-	}
-}
-
-class Group {
-	members!: Address[];
-	lead?: Address;
-
-	constructor(data?: Partial<Group>) {
-		if (data) {
-			Object.assign(this, data);
-		}
-	}
-}
-
-class HandWrittenGroupBuilder extends CeriosClassBuilder<Group> {
-	constructor(
-		classConstructor: ClassConstructor<Group> = Group,
-		data: Partial<Group> = {},
-		validators?: Array<(obj: Partial<Group>) => boolean | string>,
-		requiredFields?: Set<string>,
-	) {
-		super(classConstructor, data, validators, requiredFields);
-	}
-
-	lead(value: Address): ClassBuilderStep<this, Group, "lead"> {
-		return this.setProperty("lead", value);
-	}
-
-	member(value: Address): ClassBuilderStep<this, Group, "members"> {
-		return this.addToArrayProperty("members", value);
 	}
 }
 
@@ -209,53 +150,5 @@ describe("input isolation - validators", () => {
 			.build();
 
 		expect(seen).toEqual([{ name: "Alice", tags: ["a"] }]);
-	});
-});
-
-describe("input isolation - the hand-written builders", () => {
-	it("copies the value given to setProperty", () => {
-		const tags = ["a"];
-		const builder = new HandWrittenUserBuilder().tags(tags);
-		tags.push("b");
-
-		expect(builder.buildPartial().tags).toEqual(["a"]);
-	});
-
-	it("copies the values given to setProperties", () => {
-		const tags = ["a"];
-		const builder = new HandWrittenUserBuilder().nameAndTags("Alice", tags);
-		tags.push("b");
-
-		expect(builder.buildPartial()).toEqual({ name: "Alice", tags: ["a"] });
-	});
-
-	it("copies the value given to setNestedProperty", () => {
-		const address = { city: "Utrecht" };
-		const builder = new HandWrittenUserBuilder().city(address);
-		address.city = "Zwolle";
-
-		expect(builder.buildPartial().address).toEqual({ city: "Utrecht" });
-	});
-
-	it("copies the value given to addToArrayProperty", () => {
-		const member = { city: "Utrecht" };
-		const builder = new HandWrittenGroupBuilder().member(member);
-		member.city = "Zwolle";
-
-		expect(builder.buildPartial().members).toEqual([{ city: "Utrecht" }]);
-	});
-
-	it("copies the value given to a class builder's setProperty", () => {
-		const lead = { city: "Utrecht" };
-		const builder = new HandWrittenGroupBuilder().lead(lead);
-		lead.city = "Zwolle";
-
-		expect(builder.buildPartial().lead).toEqual({ city: "Utrecht" });
-	});
-
-	it("keeps appending to an array property working", () => {
-		const builder = new HandWrittenUserBuilder().tag("a").tag("b");
-
-		expect(builder.buildPartial().tags).toEqual(["a", "b"]);
 	});
 });

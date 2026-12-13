@@ -14,7 +14,7 @@ builder.build().tags; // was ["a", "b"], is now ["a"]
 
 A builder now takes its own copy of:
 
-- a value passed to a setter (and to `setProperty`, `setProperties`, `setNestedProperty` and `addToArrayProperty` on the deprecated builders),
+- a value passed to a setter,
 - the seed object passed to an auto builder's constructor, as `from()` already did,
 - the object handed to a validator, so a validator that changes its argument (sorting an array in place is enough) no longer changes the builder.
 

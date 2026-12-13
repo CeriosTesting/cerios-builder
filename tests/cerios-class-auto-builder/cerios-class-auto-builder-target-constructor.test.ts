@@ -241,6 +241,28 @@ describe("CeriosClassAutoBuilder - values the target constructor never reads", (
 	it("lets the constructor's own error through", () => {
 		expect(() => new CheckedBuilder().code("ABCDEFGHIJKLMNOP").build()).toThrow("code too long");
 	});
+
+	it("assigns every value for a constructor that throws when called without data", () => {
+		/** Rejects a missing argument, so the class has no defaults to compare with. */
+		class Connection {
+			host!: string;
+			port!: number;
+
+			constructor(data?: Partial<Connection>) {
+				if (!data) {
+					throw new Error("Connection requires data");
+				}
+				this.host = data.host ?? "localhost";
+				this.port = 0;
+			}
+		}
+		class ConnectionBuilder extends CeriosClassAutoBuilder(Connection) {}
+
+		const built = new ConnectionBuilder().host("example.com").port(8080).build();
+
+		expect(built.host).toBe("example.com");
+		expect(built.port).toBe(8080);
+	});
 });
 
 describe("CeriosClassAutoBuilder - what the target constructor may do with its input", () => {

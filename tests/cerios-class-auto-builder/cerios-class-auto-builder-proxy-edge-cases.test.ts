@@ -150,12 +150,8 @@ describe("CeriosClassAutoBuilder - proxy edge cases", () => {
 describe("CeriosClassAutoBuilder - unreserved member-name collisions", () => {
 	const collisions = [
 		"setProperty",
-		"setProperties",
-		"setNestedProperty",
-		"addToArrayProperty",
 		"createBuilder",
 		"getClassConstructor",
-		"getRequiredTemplate",
 		"validateRequiredFields",
 		"runValidators",
 		"hasOwnProperty",

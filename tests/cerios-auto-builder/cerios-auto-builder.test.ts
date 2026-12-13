@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
-import { BuilderStep, RequiredFieldsTemplate } from "../../src/cerios-builder";
+import { BuilderWith, Path } from "../../src/cerios-builder";
 
 type User = {
 	id: string;
@@ -14,10 +14,10 @@ type User = {
 };
 
 class UserBuilder extends CeriosAutoBuilder<User>() {
-	static requiredTemplate: RequiredFieldsTemplate<User> = ["id", "name", "email", "role"];
+	static readonly requiredUserFields: ReadonlyArray<Path<User>> = ["id", "name", "email", "role"];
 
 	static create(): UserBuilder {
-		return new UserBuilder({}, { requiredFields: this.requiredTemplate });
+		return new UserBuilder({}, { requiredFields: this.requiredUserFields });
 	}
 
 	// Custom method mixing with auto setters; return type inferred (no annotation needed).
@@ -26,8 +26,8 @@ class UserBuilder extends CeriosAutoBuilder<User>() {
 		return this.role("admin");
 	}
 
-	// Explicit BuilderStep return type also works.
-	asGuest(): BuilderStep<this, User, "role"> {
+	// An explicit BuilderWith return type also works.
+	asGuest(): BuilderWith<this, "role", UserBuilder> {
 		return this.role("guest");
 	}
 }
@@ -51,7 +51,7 @@ describe("CeriosAutoBuilder - automatic setters", () => {
 		expect(user.role).toBe("admin");
 	});
 
-	it("should support custom methods with an explicit BuilderStep return type", () => {
+	it("should support custom methods with an explicit BuilderWith return type", () => {
 		const user = UserBuilder.create().id("1").name("John").email("e@x.io").asGuest().build();
 
 		expect(user.role).toBe("guest");

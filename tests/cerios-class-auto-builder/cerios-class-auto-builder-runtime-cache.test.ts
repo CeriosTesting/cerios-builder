@@ -54,12 +54,14 @@ describe("CeriosClassAutoBuilder - runtime class identity", () => {
 	});
 });
 
-// Sharing one runtime class means anything written to it is shared. Per-subclass statics
-// stay isolated because the required-field lookup reads `this.constructor`.
+// Sharing one runtime class means anything written to it is shared. Each subclass keeps its
+// own constructor options.
 describe("CeriosClassAutoBuilder - static isolation between consumers", () => {
 	it("keeps a subclass required-field list off its siblings", () => {
 		class Strict extends CeriosClassAutoBuilder(Person) {
-			static requiredDataProperties: ReadonlyArray<string> = ["name"];
+			constructor(data?: Partial<Person>) {
+				super(data, { requiredFields: ["name"] });
+			}
 		}
 		class Loose extends CeriosClassAutoBuilder(Person) {}
 
@@ -71,11 +73,8 @@ describe("CeriosClassAutoBuilder - static isolation between consumers", () => {
 		const Base = CeriosClassAutoBuilder(Person);
 
 		// Memoisation means this object is shared by every consumer of `Person`, so writing
-		// a static onto it would be visible to all of them. The deprecated static is no
-		// longer part of the returned constructor type, so the supported path is blocked at
-		// compile time. It is deliberately not locked at runtime: `target: es2019` gives
-		// class static fields `[[Set]]` semantics, and a non-writable base property would
-		// then break a subclass declaring its own `static requiredDataProperties`.
+		// a static onto it would be visible to all of them. The required-fields static was
+		// removed in 2.0 and is not part of the returned constructor type.
 		// This assertion is compile-time only - no runtime write, which would leak into
 		// every later test in this file.
 		expectTypeOf(Base).not.toHaveProperty("requiredDataProperties");

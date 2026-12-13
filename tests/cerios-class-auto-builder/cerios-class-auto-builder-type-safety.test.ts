@@ -2,12 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuildableThis, RequiredPropertiesNotSet } from "../../src/auto-builder-core";
 import { CeriosClassAutoBuilder, ClassAutoSetters } from "../../src/cerios-class-auto-builder";
-import {
-	ClassBuilderStep,
-	ClassBuilderWith,
-	InternalClassBrand,
-	WritableDataProperties,
-} from "../../src/cerios-class-builder";
+import { ClassBuilderWith, InternalClassBrand, WritableDataProperties } from "../../src/cerios-class-builder";
 import { MissingRequiredProperties } from "../../src/types";
 
 class Person {
@@ -203,7 +198,7 @@ describe("CeriosClassAutoBuilder - compile-time safety", () => {
 				return new TrimmedBuilder();
 			}
 
-			trimmedName(value: string): ClassBuilderStep<this, Person, "name"> {
+			trimmedName(value: string): ClassBuilderWith<this, "name", TrimmedBuilder> {
 				return this.name(value.trim());
 			}
 		}

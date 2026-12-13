@@ -46,12 +46,9 @@ export const RESERVED_BUILDER_NAMES = [
 	"removeOptionalProperty",
 	"removeRequiredProperty",
 	"clearOptionalProperties",
-	// Property mutators. Protected on `CeriosBuilder`, but still present on the
-	// prototype chain, so the proxy would return the real method instead of a setter.
+	// Property mutator. Protected on the base builders, but still present on the prototype
+	// chain, so the proxy would return the real method instead of a setter.
 	"setProperty",
-	"setProperties",
-	"setNestedProperty",
-	"addToArrayProperty",
 	// Internal helpers. Private in TypeScript, ordinary members at runtime.
 	// `createBuilder`, `getClassConstructor` and `instantiate` exist only on
 	// `CeriosClassBuilder`, `snapshot` only on `CeriosBuilder`, but both builders share this
@@ -60,7 +57,6 @@ export const RESERVED_BUILDER_NAMES = [
 	"createBuilder",
 	"instantiateBuilder",
 	"getClassConstructor",
-	"getRequiredTemplate",
 	"validateRequiredFields",
 	"runValidators",
 	"assertValid",
@@ -1061,40 +1057,9 @@ export type BuilderExtension<
 };
 
 /**
- * Path segments that must never be written through, because assigning to them mutates a
- * prototype rather than the object itself.
- * @internal
- */
-const UNSAFE_PATH_SEGMENTS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
-
-/**
- * Rejects dot-notation paths that would write through a prototype.
- *
- * `setNestedProperty("__proto__.x", v)` used to walk onto the clone's prototype and assign
- * there, so the write silently vanished from the built object. It is harmless today only
- * because the clone is always a fresh literal; refusing the path keeps it that way.
- *
- * @throws {CeriosBuilderError} If any segment of the path is `__proto__`, `constructor`, or `prototype`
- * @internal
- */
-export function assertSafePath(path: string): void {
-	for (const segment of path.split(".")) {
-		if (UNSAFE_PATH_SEGMENTS.has(segment)) {
-			throw new CeriosBuilderError(
-				`Unsafe property path "${path}": the segment "${segment}" would write through a prototype rather than the object.`,
-				[],
-				[],
-				{ code: "UNSAFE_PROPERTY_KEY" },
-			);
-		}
-	}
-}
-
-/**
  * Rejects a single property key that would write through a prototype.
  *
- * Guarding only dot-notation paths was not enough. `__proto__` was reserved, so
- * `SetterName` generated a `__proto__Prop` setter, and `setterNameToKey` mapped it straight
+ * `__proto__` used to be reserved, so `SetterName` generated a `__proto__Prop` setter, and `setterNameToKey` mapped it straight
  * back to `__proto__`. On the class builder the resulting `Object.assign` then re-parented
  * the built instance, so it silently stopped being an instance of its own class and lost
  * every method.
@@ -1103,11 +1068,9 @@ export function assertSafePath(path: string): void {
  * @internal
  */
 export function assertSafeKey(key: PropertyKey): void {
-	// Only `__proto__` is rejected here, not the whole `UNSAFE_PATH_SEGMENTS` set.
-	// `constructor` and `prototype` are ordinary writable data properties when used as a
-	// single key - it is only *walking through* them that reaches a prototype, which is
-	// what `assertSafePath` guards. `__proto__` is different: it has an inherited setter,
-	// so assigning it re-parents the object.
+	// Only `__proto__` is rejected. `constructor` and `prototype` are ordinary writable data
+	// properties when used as a single key. `__proto__` is different: it has an inherited
+	// setter, so assigning it re-parents the object.
 	if (key === "__proto__") {
 		throw new CeriosBuilderError(`Unsafe property key "__proto__": writing it would re-parent the object.`, [], [], {
 			code: "UNSAFE_PROPERTY_KEY",
@@ -1140,6 +1103,50 @@ export function assertBuilderInit(init: object): void {
 		[],
 		{ code: "INVALID_OPTIONS" },
 	);
+}
+
+/**
+ * Rejects a builder class that still declares a static removed in 2.0.
+ *
+ * `static requiredTemplate` (object builders) and `static requiredDataProperties` (class
+ * builders) used to list the runtime-required fields. A subclass declaring one is not a
+ * reference to a removed symbol, so neither the compiler nor a lint rule reports it, and
+ * ignoring it would silently stop validating those fields. Checked when a builder is
+ * constructed, which also covers a static declared further up the builder's own hierarchy.
+ *
+ * @param builderClass - The class being constructed (`new.target`)
+ * @param name - The removed static to look for
+ * @throws {CeriosBuilderError} If the class or one of its ancestors declares the static
+ * @internal
+ */
+export function assertNoRemovedStatic(
+	builderClass: unknown,
+	name: "requiredTemplate" | "requiredDataProperties",
+): void {
+	if (typeof builderClass === "function" && name in builderClass) {
+		throw new CeriosBuilderError(
+			`${builderClass.name || "This builder"} declares static ${name}, which was removed in 2.0. ` +
+				"Pass the fields to the constructor instead, super(data, { requiredFields: [...] }), or call setRequiredFields().",
+			[],
+			[],
+			{ code: "INVALID_OPTIONS" },
+		);
+	}
+}
+
+/**
+ * Rejects a positional constructor argument removed in 2.0.
+ *
+ * Untyped code could still pass required fields as the second argument
+ * (`new Builder(data, ["id"])`), or the target class as the first argument of a class builder.
+ * Accepting them without their old meaning would drop the required fields without a word.
+ *
+ * @param message - What was passed, and what to pass instead
+ * @throws {CeriosBuilderError} Always
+ * @internal
+ */
+export function throwRemovedConstructorArguments(message: string): never {
+	throw new CeriosBuilderError(`${message} This form was removed in 2.0.`, [], [], { code: "INVALID_OPTIONS" });
 }
 
 /**
@@ -1258,10 +1265,9 @@ export type BuildableThis<Self, RequiredBrand> = [RequiredKeys<BrandPayload<Requ
  * named: the data view (`T` itself, or `DataPropertiesOnly<T>` for classes) and the brand a
  * fully set builder carries, which gates the validated build variants.
  *
- * `setProperty`, `setNestedProperty`, and `addToArrayProperty` are deliberately **not**
- * here or anywhere on the auto-builder API: an auto builder sets a whole root property
- * through its generated setter, and anything finer-grained belongs in a custom method or
- * in a director composing multiple builders.
+ * There is no nested-path or array-append setter: an auto builder sets a whole root property
+ * through its generated setter, and anything finer-grained belongs in a custom method or in a
+ * director composing multiple builders.
  *
  * @template T - The type being built
  * @template Data - The settable view of T (`T`, or `DataPropertiesOnly<T>` for classes)

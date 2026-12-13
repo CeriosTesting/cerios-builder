@@ -1,4 +1,3 @@
-// oxlint-disable typescript/no-deprecated -- the runtime class extends the deprecated CeriosClassBuilder until its removal
 import {
 	BaseViewRemovalApi,
 	BuilderInit,
@@ -7,9 +6,11 @@ import {
 	NonDistributive,
 	ReservedSetterName,
 	assertBuilderInit,
+	assertNoRemovedStatic,
 	autoSetterHandler,
 	createBuilderCopy,
 	deepCloneState,
+	throwRemovedConstructorArguments,
 	toRequiredPaths,
 } from "./auto-builder-core";
 import {
@@ -233,30 +234,20 @@ export function CeriosClassAutoBuilder<T extends object>(
 	}
 
 	class ClassAutoBuilderRuntime extends CeriosClassBuilder<T> {
-		public constructor(
-			dataOrConstructor?: Partial<T> | ClassConstructor<T>,
-			initOrData?: BuilderInit<T, ClassPath<T>, DataPropertiesOnly<T>> | Partial<T>,
-			validators?: Array<(obj: Partial<T>) => boolean | string>,
-			requiredFields?: ReadonlyArray<ClassPath<T>> | Set<string>,
-		) {
-			// A function first argument is the deprecated CeriosClassBuilder's positional
-			// contract `(classConstructor, data, validators, requiredFields)`. Nothing in the
-			// library takes that path any more, because `instantiateBuilder` and `from` are
-			// overridden. It stays only so untyped callers cannot land the class constructor in
-			// the data slot, and goes away together with CeriosClassBuilder in the next major.
-			if (typeof dataOrConstructor === "function") {
-				super(dataOrConstructor, initOrData as Partial<T>, validators, requiredFields);
-			} else {
-				// User-facing shape is (data, init). Required fields and validators are read
-				// by name, so the opposite positional orders of the two base constructors
-				// stay an implementation detail rather than a trap.
-				const init = (initOrData ?? {}) as BuilderInit<T, ClassPath<T>, DataPropertiesOnly<T>>;
-				assertBuilderInit(init);
-				const required = init.requiredFields === undefined ? undefined : new Set(toRequiredPaths(init.requiredFields));
-				// The seed is copied: the caller keeps the object it passed in, and changing it
-				// later must not change what this builder builds.
-				super(classConstructor, deepCloneState(dataOrConstructor ?? {}), init.validators, required);
+		public constructor(data?: Partial<T>, init: BuilderInit<T, ClassPath<T>, DataPropertiesOnly<T>> = {}) {
+			assertNoRemovedStatic(new.target, "requiredDataProperties");
+			if (typeof data === "function") {
+				throwRemovedConstructorArguments(
+					"A class was passed as the builder's first argument. The target class is given once, to CeriosClassAutoBuilder(Class); the builder takes (data, options).",
+				);
 			}
+			// Required fields and validators are read by name, so the positional order of the
+			// base constructor stays an implementation detail rather than a trap.
+			assertBuilderInit(init);
+			const required = init.requiredFields === undefined ? undefined : new Set(toRequiredPaths(init.requiredFields));
+			// The seed is copied: the caller keeps the object it passed in, and changing it
+			// later must not change what this builder builds.
+			super(classConstructor, deepCloneState(data ?? {}), init.validators, required);
 			// The assertion drives Proxy's generic inference to `this`; without it tsc infers
 			// `object` from the handler and rejects the constructor return type (TS2409).
 			// oxlint-disable-next-line typescript/no-unnecessary-type-assertion

@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuildableThis, RequiredPropertiesNotSet } from "../../src/auto-builder-core";
 import { AutoSetters, CeriosAutoBuilder } from "../../src/cerios-auto-builder";
-import { BuilderStep, BuilderWith, InternalBuilderBrand } from "../../src/cerios-builder";
+import { BuilderWith, InternalBuilderBrand } from "../../src/cerios-builder";
 import { MissingRequiredProperties } from "../../src/types";
 
 type User = {
@@ -25,7 +25,7 @@ class AdminUserBuilder extends CeriosAutoBuilder<User>() {
 	static create(): AdminUserBuilder {
 		return new AdminUserBuilder({});
 	}
-	asAdmin(): BuilderStep<this, User, "role"> {
+	asAdmin(): BuilderWith<this, "role", UserBuilder> {
 		return this.role("admin");
 	}
 

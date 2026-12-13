@@ -1,4 +1,3 @@
-// oxlint-disable typescript/no-deprecated -- the runtime class extends the deprecated CeriosBuilder until its removal
 import {
 	BaseViewRemovalApi,
 	BuilderInit,
@@ -7,9 +6,11 @@ import {
 	NonDistributive,
 	ReservedSetterName,
 	assertBuilderInit,
+	assertNoRemovedStatic,
 	autoSetterHandler,
 	createBuilderCopy,
 	deepCloneState,
+	throwRemovedConstructorArguments,
 	toRequiredPaths,
 } from "./auto-builder-core";
 import { BuilderWithProperty, CeriosBuilder, InternalBuilderBrand, Path } from "./cerios-builder";
@@ -75,8 +76,8 @@ export interface AutoBuilderApi<T extends object>
 
 /**
  * The typed abstract constructor returned by {@link CeriosAutoBuilder}. Instances
- * expose {@link AutoBuilderApi} plus {@link AutoSetters}; the static `from` and
- * `requiredTemplate` are inherited from {@link CeriosBuilder}.
+ * expose {@link AutoBuilderApi} plus {@link AutoSetters}; the static `from` seeds a builder
+ * from an existing object.
  *
  * @template T - The type being built
  */
@@ -89,12 +90,6 @@ export type AutoBuilderConstructor<T extends object> = (abstract new (
 	 * All properties count as set, so the builder is immediately buildable.
 	 */
 	from<R>(this: new (data?: Partial<T>) => R, instance: T): R & InternalBuilderBrand<T>;
-
-	/**
-	 * Optional static list of required field paths validated at runtime.
-	 * @deprecated Prefer passing required fields via the constructor or `setRequiredFields()`.
-	 */
-	requiredTemplate?: ReadonlyArray<string>;
 };
 
 /**
@@ -164,31 +159,22 @@ export type AutoBuilderBase<TBase extends object> = abstract new (
  * @internal
  */
 class AutoBuilderRuntime<T extends object> extends CeriosBuilder<T> {
-	public constructor(
-		data: Partial<T> = {},
-		initOrRequiredFields?: BuilderInit<T, Path<T>> | ReadonlyArray<Path<T>>,
-		validators?: Array<(obj: Partial<T>) => boolean | string>,
-	) {
-		// The typed shape is (data, init). An array in the second position is the deprecated
-		// CeriosBuilder's positional contract `(data, requiredFields, validators)`. Nothing in
-		// the library takes that path any more, because `instantiateBuilder` is overridden
-		// below. It stays only so untyped callers keep working, and goes away together with
-		// CeriosBuilder in the next major.
+	public constructor(data: Partial<T> = {}, init?: BuilderInit<T, Path<T>>) {
+		assertNoRemovedStatic(new.target, "requiredTemplate");
+		if (Array.isArray(init)) {
+			throwRemovedConstructorArguments(
+				"Required fields were passed as the builder's second argument. Pass them as options: new Builder(data, { requiredFields: [...] }).",
+			);
+		}
+		if (init !== undefined) {
+			assertBuilderInit(init);
+		}
+		const required =
+			init?.requiredFields === undefined ? undefined : (toRequiredPaths(init.requiredFields) as ReadonlyArray<Path<T>>);
 		// The seed is copied: the caller keeps the object it passed in, and changing it later
 		// must not change what this builder builds. `from()` has always copied; this makes
 		// `new Builder(seed)` do the same.
-		const seed = deepCloneState(data);
-		if (initOrRequiredFields !== undefined && !Array.isArray(initOrRequiredFields)) {
-			const init = initOrRequiredFields as BuilderInit<T, Path<T>>;
-			assertBuilderInit(init);
-			const required =
-				init.requiredFields === undefined
-					? undefined
-					: (toRequiredPaths(init.requiredFields) as ReadonlyArray<Path<T>>);
-			super(seed, required, init.validators);
-		} else {
-			super(seed, initOrRequiredFields as ReadonlyArray<Path<T>> | undefined, validators);
-		}
+		super(deepCloneState(data), required, init?.validators);
 		// The assertion drives Proxy's generic inference to `this`; without it tsc infers
 		// `object` from the handler and rejects the constructor return type (TS2409).
 		// oxlint-disable-next-line typescript/no-unnecessary-type-assertion

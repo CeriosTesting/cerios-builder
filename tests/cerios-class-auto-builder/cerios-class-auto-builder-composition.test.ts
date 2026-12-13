@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import { CeriosClassBuilder, ClassBuilderComposerFromFactory, ClassBuilderWith } from "../../src/cerios-class-builder";
+import { ClassBuilderComposerFromFactory, ClassBuilderWith } from "../../src/cerios-class-builder";
 
 class Person {
 	name!: string;
@@ -189,32 +189,5 @@ describe("ClassBuilderWith", () => {
 		// Person has greet() and describe(prefix) - build() is reachable with data only.
 		const person = PersonBuilder.create().name("Dave").age(20).city("Utrecht").build();
 		expect(person.greet()).toBe("Hi, Dave");
-	});
-
-	it("still resolves for hand-written CeriosClassBuilder subclasses", () => {
-		class PlainPersonBuilder extends CeriosClassBuilder<Person> {
-			static create(): PlainPersonBuilder {
-				return new PlainPersonBuilder(Person);
-			}
-			static createWithDefaults(): ClassBuilderWith<PlainPersonBuilder, "city"> {
-				return PlainPersonBuilder.create().city("Rotterdam");
-			}
-			name(value: string): ClassBuilderWith<this, "name"> {
-				return this.setProperty("name", value);
-			}
-			age(value: number): ClassBuilderWith<this, "age"> {
-				return this.setProperty("age", value);
-			}
-			city(value: string): ClassBuilderWith<this, "city"> {
-				return this.setProperty("city", value);
-			}
-		}
-
-		const person = PlainPersonBuilder.createWithDefaults().name("Eve").age(33).build();
-		expect(person).toBeInstanceOf(Person);
-		expect(person.greet()).toBe("Hi, Eve");
-
-		// @ts-expect-error - age missing
-		PlainPersonBuilder.createWithDefaults().name("Eve").build();
 	});
 });

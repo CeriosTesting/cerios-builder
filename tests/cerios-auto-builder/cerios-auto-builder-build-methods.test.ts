@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
-import { InternalBuilderBrand, RequiredFieldsTemplate } from "../../src/cerios-builder";
+import { InternalBuilderBrand, Path } from "../../src/cerios-builder";
 
 type User = {
 	id: string;
@@ -12,10 +12,10 @@ type User = {
 };
 
 class UserBuilder extends CeriosAutoBuilder<User>() {
-	static requiredTemplate: RequiredFieldsTemplate<User> = ["id", "name", "email"];
+	static readonly requiredUserFields: ReadonlyArray<Path<User>> = ["id", "name", "email"];
 
 	static create(): UserBuilder {
-		return new UserBuilder({}, { requiredFields: this.requiredTemplate });
+		return new UserBuilder({}, { requiredFields: this.requiredUserFields });
 	}
 }
 

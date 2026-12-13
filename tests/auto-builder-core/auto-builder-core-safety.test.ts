@@ -72,26 +72,6 @@ describe("build variants return owned state", () => {
 	});
 });
 
-describe("prototype-unsafe paths are rejected", () => {
-	it("refuses __proto__ in a nested path instead of silently swallowing the write", () => {
-		const builder = ConfigBuilder.create() as unknown as {
-			setNestedProperty: (path: string, value: unknown) => unknown;
-		};
-
-		expect(() => builder.setNestedProperty("__proto__.polluted", "yes")).toThrow("Unsafe property path");
-		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-	});
-
-	it("refuses constructor and prototype segments", () => {
-		const builder = ConfigBuilder.create() as unknown as {
-			setNestedProperty: (path: string, value: unknown) => unknown;
-		};
-
-		expect(() => builder.setNestedProperty("constructor.x", "y")).toThrow("Unsafe property path");
-		expect(() => builder.setNestedProperty("a.prototype.x", "y")).toThrow("Unsafe property path");
-	});
-});
-
 describe("ambiguous constructor options are rejected", () => {
 	it("refuses a bare required-fields record passed positionally", () => {
 		// This structurally matches BuilderInit, so it used to be accepted and silently

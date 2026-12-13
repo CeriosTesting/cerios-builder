@@ -22,7 +22,9 @@ class User {
 }
 
 class UserBuilder extends CeriosClassAutoBuilder(User) {
-	static requiredDataProperties: ReadonlyArray<string> = ["id", "name", "email"];
+	constructor(data?: Partial<User>) {
+		super(data, { requiredFields: ["id", "name", "email"] });
+	}
 
 	static create(): UserBuilder {
 		return new UserBuilder();
@@ -108,9 +110,9 @@ describe("CeriosClassAutoBuilder build methods", () => {
 		expect(() => unsafe.buildFrozen()).toThrow("Missing required fields: name, email");
 	});
 
-	it("honours static requiredDataProperties without calling setRequiredFields", () => {
-		// The static list is the only source of required fields here - the builder never
-		// calls setRequiredFields().
+	it("honours the required fields from the constructor options without calling setRequiredFields", () => {
+		// The constructor options are the only source of required fields here - the builder
+		// never calls setRequiredFields().
 		const builder = UserBuilder.create().id("1").name("John");
 
 		expect(() => builder.buildWithoutCompileTimeValidation()).toThrow("Missing required fields: email");

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { CeriosBuilderError } from "../../src/builder-error";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
 
 class Person {
@@ -63,24 +64,15 @@ describe("CeriosClassAutoBuilder - constructor options", () => {
 		expect(() => builder.buildWithoutCompileTimeValidation()).toThrow("Missing required fields: age");
 	});
 
-	it("accepts the internal (classConstructor, data, ...) shape for base-class compatibility", () => {
-		// The base class's copy-on-write contract is `new this.constructor(classConstructor,
-		// data, validators, requiredFields)`. The auto builder overrides instantiateBuilder,
-		// but the runtime class still honours that shape so code constructing through the
-		// base contract cannot land the class constructor in the data slot.
-		type MinimalApi = {
-			buildPartial(): Partial<Person>;
-			age(value: number): MinimalApi;
-			buildWithoutCompileTimeValidation(): Person;
-		};
+	it("rejects a class passed as the first argument, the 1.x positional shape", () => {
+		// Removed in 2.0: the target class is given once, to the factory. Accepting it here
+		// without its old meaning would land the class constructor in the data slot.
 		const InternalShape = CeriosClassAutoBuilder(Person) as unknown as new (
 			classConstructor: typeof Person,
 			data: Partial<Person>,
-		) => MinimalApi;
-		const builder = new InternalShape(Person, { name: "Internal" });
+		) => unknown;
 
-		expect(builder.buildPartial()).toEqual({ name: "Internal" });
-		expect(builder.age(30).buildWithoutCompileTimeValidation()).toBeInstanceOf(Person);
+		expect(() => new InternalShape(Person, { name: "Internal" })).toThrow(CeriosBuilderError);
 	});
 
 	it("accepts an exhaustive required-fields record instead of a path array", () => {

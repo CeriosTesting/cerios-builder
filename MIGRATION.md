@@ -1,13 +1,26 @@
-# Migrating to the Auto Builders
+# Migrating to 2.0
 
-`CeriosBuilder` and `CeriosClassBuilder` are **deprecated** and will be **removed in the next major version**. Their replacements are the auto builder factories:
+## Breaking changes
 
-| Deprecated                              | Replacement                                 |
-| --------------------------------------- | ------------------------------------------- |
-| `class B extends CeriosBuilder<T>`      | `class B extends CeriosAutoBuilder<T>()`    |
-| `class B extends CeriosClassBuilder<T>` | `class B extends CeriosClassAutoBuilder(T)` |
+Version 2.0 removes everything 1.x deprecated and changes the behaviours below. Where a section shows the before/after, the item links to it.
 
-The auto builders keep the complete compile-time guarantee — `build()` does not compile until every required property is set — but generate every setter for you. This guide shows the before/after for each feature. The helper types that only served the hand-written builders are deprecated as well; [section 10](#10-deprecated-helper-types) lists their replacements.
+1. **`CeriosBuilder` and `CeriosClassBuilder` are no longer exported.** Extend the auto builder factories instead ([sections 1–7](#1-basic-builder-drop-the-setter-wrappers)):
+
+   | Removed                                 | Replacement                                 |
+   | --------------------------------------- | ------------------------------------------- |
+   | `class B extends CeriosBuilder<T>`      | `class B extends CeriosAutoBuilder<T>()`    |
+   | `class B extends CeriosClassBuilder<T>` | `class B extends CeriosClassAutoBuilder(T)` |
+
+   With them go `setProperties`, `setNestedProperty`, `addToArrayProperty`, `getRequiredTemplate` and `CeriosClassBuilder.from(Class, instance)`. A property with one of the first four names now gets a setter under its own name, where 1.x generated `setPropertiesProp` and so on.
+
+2. **`static requiredTemplate` and `static requiredDataProperties` throw.** Constructing a builder that declares (or inherits) one throws a `CeriosBuilderError` with code `INVALID_OPTIONS`. In 1.x these statics were honoured silently ([section 4](#4-static-requiredtemplate--requireddataproperties--constructor-options)).
+3. **The internal constructor shapes are refused.** `new Builder(data, ["id"])` (required fields as the second argument) and `new Builder(Person, data)` (a class as the first argument of a class builder) throw a `CeriosBuilderError` with code `INVALID_OPTIONS`. Pass `new Builder(data, { requiredFields: ["id"] })`.
+4. **The helper types that served the hand-written builders are removed** ([section 10](#10-removed-helper-types)).
+5. **A validator that throws is reported as a failed validation.** `build()` throws a `CeriosBuilderError` with code `VALIDATION_FAILED`, a `validationErrors` entry `Validator #0 (name) threw: <message>`, and the thrown error as `cause`. In 1.x the thrown error escaped unchanged, so a `catch` that tested for `TypeError` (or any other error type) has to test `error.cause` instead.
+
+## Migrating from the hand-written builders
+
+The auto builders keep the complete compile-time guarantee — `build()` does not compile until every required property is set — but generate every setter for you. The sections below show the before/after for each feature.
 
 ## 1. Basic builder: drop the setter wrappers
 
@@ -98,7 +111,7 @@ class UserBuilder extends CeriosAutoBuilder<User>() {
 }
 ```
 
-`BuilderWith<this, "role", UserBuilder>` replaces the deprecated `BuilderStep<this, User, "role">` — the built type is derived from the builder, so you never repeat it. In instance methods always start with `this`, not the class name, so previously set keys are preserved, and end with the builder class, so the keys autocomplete inside the quotes. Static factories start with the class instead (`BuilderWith<UserBuilder, "role">`). See [Return types](README.md#return-types) for the full table.
+`BuilderWith<this, "role", UserBuilder>` replaces the removed `BuilderStep<this, User, "role">` — the built type is derived from the builder, so you never repeat it. In instance methods always start with `this`, not the class name, so previously set keys are preserved, and end with the builder class, so the keys autocomplete inside the quotes. Static factories start with the class instead (`BuilderWith<UserBuilder, "role">`). See [Return types](README.md#return-types) for the full table.
 
 **A custom method cannot reuse a property's exact name** — the method would shadow the generated setter it needs to call. Give it a distinct name:
 
@@ -112,7 +125,7 @@ trimmedName(value: string): BuilderWith<this, "name", UserBuilder> {
 
 ## 4. `static requiredTemplate` / `requiredDataProperties` → constructor options
 
-Runtime validation of required fields moves from the deprecated statics to the constructor options (or `setRequiredFields()`), identical on both auto builders:
+Runtime validation of required fields moves from the removed statics to the constructor options (or `setRequiredFields()`), identical on both auto builders:
 
 ```typescript
 class UserBuilder extends CeriosAutoBuilder<User>() {
@@ -131,7 +144,7 @@ class UserBuilder extends CeriosAutoBuilder<User>() {
 
 Prefer the exhaustive **record form** (`{ id: true, ... }`): adding a required property to `User` then fails to compile here, so runtime validation cannot silently fall behind. The **array form** (`["id", "name", "email"]`) is still available and is the one to use for nested dot-notation paths (`"order.details.customerId"`).
 
-**Search for these statics: no tool will flag them.** A `static requiredTemplate` or `static requiredDataProperties` declared on your own auto-builder subclass still works, but neither TypeScript nor a `no-deprecated` lint rule reports it. They only report references to a deprecated symbol, and a subclass declaring its own static isn't one. Find them with a search such as `grep -rnE "static (requiredTemplate|requiredDataProperties)" src`.
+**A builder that still declares one of these statics throws when it is constructed**, with a `CeriosBuilderError` (code `INVALID_OPTIONS`) naming the builder and the static. Neither TypeScript nor a lint rule reports the static itself, so search for it before upgrading: `grep -rnE "static (requiredTemplate|requiredDataProperties)" src`.
 
 The options object is the exported `BuilderInit` type, should you need to name it — for example to build the `init` argument up front before passing it to `super()`:
 
@@ -263,26 +276,26 @@ The full builder API is inherited by the auto builders — no changes needed for
 - `CeriosBuilderError` with `missingFields` / `validationErrors`
 - nested-builder composition with `BuilderComposerFromFactory` / `ClassBuilderComposerFromFactory`
 
-`static from()` gets **better**: `CeriosClassAutoBuilder(...).from(instance)` takes just the instance (the deprecated `CeriosClassBuilder.from` needed the class constructor as a first argument), and the deprecated `CeriosBuilder.from()` requirement of a _public_ subclass constructor disappears.
+`static from()` gets **better**: `CeriosClassAutoBuilder(...).from(instance)` takes just the instance (the removed `CeriosClassBuilder.from` needed the class constructor as a first argument), and the removed `CeriosBuilder.from()` requirement of a _public_ subclass constructor disappears.
 
 ## 9. Behavioral notes on the auto builders
 
 - **Reserved names**: a property named like a builder method (`build`, `clone`, `then`, ...) gets a `Prop`-suffixed setter (`buildProp`); the real method keeps its name.
 - **Non-identifier keys** (`"content-type"`) are set with bracket access: `builder["content-type"]("application/json")`. A numeric key works the same way: `builder[0]("first")`.
-- **All-optional types build immediately**: `build()` is available on a fresh builder when the type has no required properties (this also applies to the deprecated builders as of this release).
+- **All-optional types build immediately**: `build()` is available on a fresh builder when the type has no required properties.
 - Setters are generated by a `Proxy`; `await builder` and `JSON.stringify(builder)` behave as they do for any object: awaiting gives the builder back, and stringifying shows the builder's own fields (not the object being built — call `build()` or `buildPartial()` first).
-- **Builders keep their own copy of what they are given**: changing an object or array after passing it to a setter, to the constructor or to `from()` does not change the builder, and a validator that modifies its argument does not either. For setters, `from()` and validators this also applies to the deprecated builders as of this release; their constructors still keep the object they are handed, because the same constructor is what carries the state from one step of a chain to the next.
-- **Class builders can validate the built instance**: `addValidator()` validators receive the collected values, before the class is instantiated. `addInstanceValidator()` adds one that runs on the instance, so it can call methods and read getters (also available on the deprecated `CeriosClassBuilder`).
+- **Builders keep their own copy of what they are given**: changing an object or array after passing it to a setter, to the constructor or to `from()` does not change the builder, and a validator that modifies its argument does not either.
+- **Class builders can validate the built instance**: `addValidator()` validators receive the collected values, before the class is instantiated. `addInstanceValidator()` adds one that runs on the instance, so it can call methods and read getters.
 - **Declare a class's constructor parameter without a default**: `constructor(data?: Partial<T>)`. Values such a constructor derives from the data are kept, and the rest is assigned after construction. A constructor with a default (`data: Partial<T> = {}`) or a rest parameter, and a subclass without its own constructor, have `length` 0, which the builder reads as "takes no data": every value is assigned over what they derived. See "How the class constructor is used" in the README.
 - **Setters are linked to your properties in the editor**: Ctrl+Click on a setter opens the property it sets, and hovering it shows the property's documentation comment (except for `Prop`-suffixed setters).
-- **A too-early `build()` names what is missing**: the compile error ends with `MissingRequiredProperties<"name" | "role">` (this also applies to the deprecated builders as of this release).
-- **The class auto builder generates setters for writable public data properties only.** Methods, getter-only accessors, and `readonly` fields get no setter — a class owns its `readonly` fields through its own constructor, so seed them with `new Builder({ id: "1" })` or `Builder.from(instance)` rather than a setter. Setting a getter-only accessor is now a compile error; a runtime `CeriosBuilderError` naming the accessor also guards untyped access and seed data (replacing the former `TypeError: Cannot set property ... which has only a getter` at build time). This runtime guard also applies to the deprecated `CeriosClassBuilder.setProperty`. Enforce a genuinely required `readonly` field with runtime `requiredFields`.
+- **A too-early `build()` names what is missing**: the compile error ends with `MissingRequiredProperties<"name" | "role">`.
+- **The class auto builder generates setters for writable public data properties only.** Methods, getter-only accessors, and `readonly` fields get no setter — a class owns its `readonly` fields through its own constructor, so seed them with `new Builder({ id: "1" })` or `Builder.from(instance)` rather than a setter. Setting a getter-only accessor is now a compile error; a runtime `CeriosBuilderError` naming the accessor also guards untyped access and seed data (replacing the former `TypeError: Cannot set property ... which has only a getter` at build time). Enforce a genuinely required `readonly` field with runtime `requiredFields`.
 
-## 10. Deprecated helper types
+## 10. Removed helper types
 
-These helper types are deprecated. They are still exported and still work, so nothing has to change today; each one has a shorter replacement that derives the built type from the builder:
+These helper types were deprecated in 1.x and are removed in 2.0. Each one has a shorter replacement that derives the built type from the builder:
 
-| Deprecated                                                 | Replacement                                                                   |
+| Removed                                                    | Replacement                                                                   |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `BuilderStep<this, User, "role">`                          | `BuilderWith<this, "role", UserBuilder>`                                      |
 | `BuilderPreset<UserBuilder, User, "role">`                 | `BuilderWith<UserBuilder, "role">`                                            |
@@ -293,7 +306,7 @@ These helper types are deprecated. They are still exported and still work, so no
 | `ClassBuilderStep`, `ClassBuilderPreset`, `ClassBuildGate` | `ClassBuilderWith`                                                            |
 | `ClassBuilderComposer`                                     | `ClassBuilderComposerFromFactory`                                             |
 | `CeriosClassBrand<T>`                                      | `ClassBuilderWith` / `ClassBuilderComposerFromFactory`                        |
+| `InternalBuilderStep` / `InternalClassBuilderStep`         | `BuilderWithProperty` / `ClassBuilderWithProperty` (the same type)            |
+| `PathValue<T, P>` / `ClassPathValue<T, P>`                 | none: they typed `setNestedProperty`, which is removed                        |
 
-Hovers and the too-early `build()` error now name the type a generated setter returns as `InternalBuilderStep<UserBuilder, User, "id">` (`InternalClassBuilderStep` for class builders) instead of `BuilderStep<...>`. It is the same type under a name that is not deprecated. You never need to write it yourself.
-
-As of the next release that type reads `BuilderWithProperty<UserBuilder, User, "id">` (`ClassBuilderWithProperty` for class builders): "a `UserBuilder` with `id` set". `InternalBuilderStep` / `InternalClassBuilderStep` remain exported as deprecated aliases of the same type, so existing declaration files keep compiling.
+You never need to write `BuilderWithProperty` yourself: it is the type a generated setter returns, shown in hovers and in the too-early `build()` error ("a `UserBuilder` with `id` set"). Annotate your own methods with `BuilderWith`.

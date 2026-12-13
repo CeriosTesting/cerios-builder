@@ -4,13 +4,10 @@ import * as api from "../../src/index";
 import type {
 	AutoBuilderApi,
 	BuilderInit,
-	CeriosClassBrand,
 	ClassAutoBuilderApi,
 	DataPropertiesOnly,
 	InternalBuilderBrand,
-	InternalBuilderStep,
 	InternalClassBrand,
-	InternalClassBuilderStep,
 	Path,
 	RequiredFieldsRecord,
 	RequiredKeys,
@@ -39,12 +36,11 @@ class PersonBuilder extends api.CeriosClassAutoBuilder(Person) {}
 // The barrel is the package's only entry point. A type used in a public signature but
 // missing here cannot be named by consumers, even though it appears in their editor.
 describe("public export surface", () => {
-	it("exports both builder factories and both auto-builder factories at runtime", () => {
-		// Only these four are values; everything else in the barrel is a type. (Under
-		// transpile-only test runs the type names still appear as undefined keys, so this
-		// checks the bindings rather than the key list.)
-		expect(api.CeriosBuilder).toBeTypeOf("function");
-		expect(api.CeriosClassBuilder).toBeTypeOf("function");
+	it("exports both auto-builder factories at runtime", () => {
+		// Together with builderClone and CeriosBuilderError, these are the only values;
+		// everything else in the barrel is a type. (Under transpile-only test runs the type
+		// names still appear as undefined keys, so this checks the bindings rather than the
+		// key list.)
 		expect(api.CeriosAutoBuilder).toBeTypeOf("function");
 		expect(api.CeriosClassAutoBuilder).toBeTypeOf("function");
 	});
@@ -59,13 +55,11 @@ describe("public export surface", () => {
 		// These appear in `from`'s return type and decide what the gated build variants
 		// accept, so consumers need them to write helper functions that return an
 		// already-complete builder.
-		expectTypeOf<InternalBuilderBrand<User>>().toEqualTypeOf<api.CeriosBrand<User>>();
-		expectTypeOf<InternalClassBrand<DataPropertiesOnly<Person>>>().toEqualTypeOf<
-			CeriosClassBrand<DataPropertiesOnly<Person>>
-		>();
+		expectTypeOf(UserBuilder.from({ id: "1", name: "n" })).toExtend<InternalBuilderBrand<User>>();
+		expectTypeOf(PersonBuilder.from(new Person())).toExtend<InternalClassBrand<DataPropertiesOnly<Person>>>();
 	});
 
-	it("exports the path types used by setRequiredFields and setNestedProperty", () => {
+	it("exports the path types used by setRequiredFields", () => {
 		expectTypeOf<Path<User>>().toEqualTypeOf<"id" | "name" | "age">();
 		expectTypeOf<api.ClassPath<Person>>().toEqualTypeOf<"name">();
 	});
@@ -139,16 +133,6 @@ describe("public export surface", () => {
 		>();
 	});
 
-	it("keeps the former setter return type names exported and equal to the new ones", () => {
-		// Consumers declaration files emitted before the rename reference these names.
-		expectTypeOf<InternalBuilderStep<UserBuilder, User, "name">>().toEqualTypeOf<
-			api.BuilderWithProperty<UserBuilder, User, "name">
-		>();
-		expectTypeOf<InternalClassBuilderStep<PersonBuilder, Person, "name">>().toEqualTypeOf<
-			api.ClassBuilderWithProperty<PersonBuilder, Person, "name">
-		>();
-	});
-
 	it("exports the type the in-method build error names", () => {
 		expectTypeOf<api.RequiredPropertiesNotSet<"name", UserBuilder, InternalBuilderBrand<User>>>().toEqualTypeOf<
 			api.MissingRequiredProperties<"name">
@@ -158,21 +142,5 @@ describe("public export surface", () => {
 	it("exports the type of CeriosBuilderError's code", () => {
 		expectTypeOf<api.CeriosBuilderError["code"]>().toEqualTypeOf<api.CeriosBuilderErrorCode>();
 		expectTypeOf<"MISSING_REQUIRED_FIELDS">().toExtend<api.CeriosBuilderErrorCode>();
-	});
-
-	it("keeps the deprecated helper aliases exported and equal to their replacements", () => {
-		expectTypeOf<api.BuilderStep<UserBuilder, User, "name">>().toEqualTypeOf<
-			InternalBuilderStep<UserBuilder, User, "name">
-		>();
-		expectTypeOf<api.BuilderPreset<UserBuilder, User, "name">>().toEqualTypeOf<
-			InternalBuilderStep<UserBuilder, User, "name">
-		>();
-		expectTypeOf<api.ClassBuilderStep<PersonBuilder, Person, "name">>().toEqualTypeOf<
-			InternalClassBuilderStep<PersonBuilder, Person, "name">
-		>();
-		expectTypeOf<api.ClassBuilderPreset<PersonBuilder, Person, "name">>().toEqualTypeOf<
-			InternalClassBuilderStep<PersonBuilder, Person, "name">
-		>();
-		expectTypeOf<api.RequiredFieldsTemplate<User>>().toEqualTypeOf<ReadonlyArray<Path<User>>>();
 	});
 });

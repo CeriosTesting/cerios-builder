@@ -19,11 +19,9 @@ class PersonBuilder extends CeriosAutoBuilder<Person>() {
 	}
 }
 
-class StaticRequiredBuilder extends CeriosAutoBuilder<Person>() {
-	static requiredTemplate: ReadonlyArray<string> = ["name", "address.city"];
-
-	static create(): StaticRequiredBuilder {
-		return new StaticRequiredBuilder({});
+class ConstructorRequiredBuilder extends CeriosAutoBuilder<Person>() {
+	static create(): ConstructorRequiredBuilder {
+		return new ConstructorRequiredBuilder({}, { requiredFields: ["name", "address.city"] });
 	}
 }
 
@@ -311,8 +309,8 @@ describe("CeriosAutoBuilder - clearOptionalProperties", () => {
 		});
 	});
 
-	it("preserves a nested required root supplied via static requiredTemplate", () => {
-		const builder = StaticRequiredBuilder.create()
+	it("preserves a nested required root supplied through the constructor options", () => {
+		const builder = ConstructorRequiredBuilder.create()
 			.name("John")
 			.address({ street: "Main St", city: "Springfield" })
 			.email("j@x.io")

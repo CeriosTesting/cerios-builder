@@ -553,7 +553,7 @@ Give the composer method a distinct name (`withAddress`) and let it delegate to 
 
 ### The Director Pattern
 
-For deep structures — where the deprecated builders used `setNestedProperty` dot-paths — give each level its own builder and put the assembly recipe in a **director**:
+For deep structures, give each level its own builder and put the assembly recipe in a **director**:
 
 ```typescript
 type OrderRequest = { order: { details?: OrderDetails } };
@@ -758,18 +758,14 @@ test("free products skip payment", () => {
 - **`JSON.stringify(builder)` shows the builder's internals, not the object being built.** `JSON.stringify({ user: UserBuilder.create().id("1") })` gives `{"user":{"_actual":{"id":"1"},"_requiredFields":{},"_validators":[]}}`. If a request body looks like that, a `.build()` is missing. Serialise the built object, or `builder.buildPartial()` for what has been set so far.
 - **A class that keeps state in `#private` fields, a closure or a `WeakMap`** cannot be copied field by field, and the builder cannot detect that. Give it a [`builderClone`](#classes-the-builder-cannot-copy-builderclone) method.
 
-## 🗑️ Deprecated: `CeriosBuilder` and `CeriosClassBuilder`
+## ⬆️ Upgrading from 1.x
 
-The hand-written builder base classes — where you write a `setProperty` wrapper per property — are **deprecated and will be removed in the next major version**. They still work in this release, including `setNestedProperty` and `addToArrayProperty`, and share the auto builders' build error and `removeRequiredProperty`.
+2.0 removes what 1.x deprecated and changes a few behaviours. **[MIGRATION.md](MIGRATION.md)** lists every breaking change with a before/after. In short:
 
-**Migrate to the auto builders**: see **[MIGRATION.md](MIGRATION.md)** for a per-feature before/after guide, including:
-
-- dropping setter wrappers and constructor plumbing,
-- moving `static requiredTemplate` / `requiredDataProperties` to constructor options,
-- replacing `setNestedProperty` with the [director pattern](#the-director-pattern),
-- replacing `addToArrayProperty` with a custom method on the root setter.
-
-The helper types that only made sense for the hand-written builders, such as `BuilderStep`, `BuilderPreset`, `BuilderComposer`, `BuildGate` and `RequiredFieldsTemplate`, are deprecated too. They are still exported. [MIGRATION.md § Deprecated helper types](MIGRATION.md#10-deprecated-helper-types) lists the replacement for each one.
+- `CeriosBuilder` and `CeriosClassBuilder`, the hand-written builder base classes, are no longer exported. Extend `CeriosAutoBuilder<T>()` or `CeriosClassAutoBuilder(Class)` instead.
+- `static requiredTemplate` and `static requiredDataProperties` throw a `CeriosBuilderError` when the builder is constructed. Pass the fields to the constructor: `super(data, { requiredFields: [...] })`.
+- The helper types that only served the hand-written builders (`BuilderStep`, `BuilderPreset`, `BuilderComposer`, `BuildGate`, `RequiredFieldsTemplate`, `CeriosBrand`, `BuilderType`, their `Class` variants, `InternalBuilderStep` and the `PathValue` types) are removed.
+- A validator that throws is reported as a failed validation, in a `CeriosBuilderError` whose `cause` is the thrown error.
 
 ## 📚 API Reference
 
@@ -825,14 +821,7 @@ To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAut
 - `BuilderWithProperty<B, T, K>` / `ClassBuilderWithProperty<B, T, K>` — the type every generated setter returns: builder `B` with property `K` set. It shows up in hovers and in the build error; don't write it yourself, use `BuilderWith` / `ClassBuilderWith`.
 - `RequiredFieldsRecord<T>`, `Path<T>`, `ClassPath<T>`, `DeepReadonly<T>`, `OptionalKeys<T>`, `RequiredKeys<T>`, `WritableKeys<T>`.
 
-**Deprecated, still exported** (see [MIGRATION.md](MIGRATION.md#10-deprecated-helper-types) for before/after):
-
-- `BuilderStep` / `ClassBuilderStep`, `BuilderPreset` / `ClassBuilderPreset` → `BuilderWith` / `ClassBuilderWith`
-- `BuilderComposer` / `ClassBuilderComposer` → `BuilderComposerFromFactory` / `ClassBuilderComposerFromFactory`
-- `BuildGate` / `ClassBuildGate` → `BuilderWith<YourBuilder>` / `ClassBuilderWith<YourBuilder>`
-- `InternalBuilderStep` / `InternalClassBuilderStep` → `BuilderWithProperty` / `ClassBuilderWithProperty` (same type, former name)
-- `RequiredFieldsTemplate<T>` → `RequiredFieldsRecord<T>`, or `ReadonlyArray<Path<T>>` for nested paths
-- `CeriosBrand` / `CeriosClassBrand`, `BuilderType` → `BuilderWith` / `BuilderComposerFromFactory`
+The helper types 1.x deprecated were removed in 2.0; [MIGRATION.md](MIGRATION.md#10-removed-helper-types) names the replacement for each one.
 
 ## 🤝 Contributing
 
