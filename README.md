@@ -25,6 +25,8 @@ dev install
 npm install --save-dev @cerios/cerios-builder
 ```
 
+**Requirements:** Node.js 20 or later, and TypeScript 5.4 or later. CI tests every release on Node 20, 22, 24 and 26, and type-checks it with TypeScript 5.4, 6 and 7.
+
 ## 🎯 Quick Start
 
 ```typescript
@@ -781,6 +783,7 @@ test("free products skip payment", () => {
 - `clearOptionalProperties()` throws when the builder has no configured `requiredFields`, instead of removing every property.
 - A class builder's `addValidator()` validator is typed `Partial<DataPropertiesOnly<Person>>`, without the class's methods, which it never received.
 - A class builder's runtime `requiredFields` count a value the class supplies itself, such as a field initializer.
+- Node.js 20 or later and TypeScript 5.4 or later are required (`engines` in `package.json`).
 - `JSON.stringify(builder)` throws a `CeriosBuilderError` (`BUILDER_SERIALIZED`) instead of serialising the builder's internal fields: a builder in a request body or log line is a forgotten `.build()`.
 
 ## 📚 API Reference
