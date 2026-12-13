@@ -776,7 +776,7 @@ test("free products skip payment", () => {
 
 - `CeriosBuilder` and `CeriosClassBuilder`, the hand-written builder base classes, are no longer exported. Extend `CeriosAutoBuilder<T>()` or `CeriosClassAutoBuilder(Class)` instead.
 - `static requiredTemplate` and `static requiredDataProperties` throw a `CeriosBuilderError` when the builder is constructed. Pass the fields to the constructor: `super(data, { requiredFields: [...] })`.
-- The helper types that only served the hand-written builders (`BuilderStep`, `BuilderPreset`, `BuilderComposer`, `BuildGate`, `RequiredFieldsTemplate`, `CeriosBrand`, `BuilderType`, their `Class` variants, `InternalBuilderStep` and the `PathValue` types) are removed.
+- The helper types that only served the hand-written builders (`BuilderStep`, `BuilderPreset`, `BuilderComposer`, `BuildGate`, `RequiredFieldsTemplate`, `CeriosBrand`, `BuilderType`, their `Class` variants and `InternalBuilderStep`) are removed.
 - A validator that throws is reported as a failed validation, in a `CeriosBuilderError` whose `cause` is the thrown error.
 - `clearOptionalProperties()` throws when the builder has no configured `requiredFields`, instead of removing every property.
 - A class builder's `addValidator()` validator is typed `Partial<DataPropertiesOnly<Person>>`, without the class's methods, which it never received.

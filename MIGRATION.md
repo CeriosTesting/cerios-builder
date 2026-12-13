@@ -321,6 +321,5 @@ These helper types were deprecated in 1.x and are removed in 2.0. Each one has a
 | `ClassBuilderComposer`                                     | `ClassBuilderComposerFromFactory`                                             |
 | `CeriosClassBrand<T>`                                      | `ClassBuilderWith` / `ClassBuilderComposerFromFactory`                        |
 | `InternalBuilderStep` / `InternalClassBuilderStep`         | `BuilderWithProperty` / `ClassBuilderWithProperty` (the same type)            |
-| `PathValue<T, P>` / `ClassPathValue<T, P>`                 | none: they typed `setNestedProperty`, which is removed                        |
 
 You never need to write `BuilderWithProperty` yourself: it is the type a generated setter returns, shown in hovers and in the too-early `build()` error ("a `UserBuilder` with `id` set"). Annotate your own methods with `BuilderWith`.
