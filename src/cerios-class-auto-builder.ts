@@ -1,5 +1,6 @@
 import {
 	BaseViewRemovalApi,
+	BaseViewSetProperty,
 	BuilderInit,
 	CommonAutoBuilderApi,
 	DirectSetterKey,
@@ -163,7 +164,8 @@ export type ClassAutoBuilderConstructor<T extends object> = (abstract new (
  *   build gate - set strengthened properties through the derived builder's own setter.
  * - Of the build/state API only the members every derived builder can satisfy are visible:
  *   `buildPartial`, `buildUnsafe`, `buildWithoutCompileTimeValidation`, and `clone`,
- *   `addValidator`, `addInstanceValidator`, `removeRequiredProperty`, `clearOptionalProperties` (in the same
+ *   `addValidator`, `addInstanceValidator`, `removeRequiredProperty`, `clearOptionalProperties`,
+ *   `setProperty` (writable data properties only) (in the same
  *   generic-`Self` shape the setters use, so they keep returning the concrete builder type).
  *   The validated build variants gate on a brand the base view cannot know, and members like
  *   `setRequiredFields` take types contravariant in TBase; either would reject every derived
@@ -202,6 +204,12 @@ export type ClassAutoBuilderBase<TBase extends object> = abstract new (
 		addValidator<Self>(this: Self, validator: (obj: Partial<DataPropertiesOnly<TBase>>) => boolean | string): Self;
 		/** Adds a validator that checks the built instance; see `addInstanceValidator` on the builder. */
 		addInstanceValidator<Self>(this: Self, validator: (instance: TBase) => boolean | string): Self;
+		/**
+		 * Sets one writable base data property, typed like the setters here; see `setProperty` on
+		 * the builder. For a property without a generated setter: a symbol key, or a name like
+		 * `buildProp`.
+		 */
+		setProperty: BaseViewSetProperty<TBase, WritableKeys<DataPropertiesOnly<TBase>> & keyof TBase>;
 	};
 
 /**

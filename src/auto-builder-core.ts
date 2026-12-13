@@ -7,6 +7,7 @@
 
 import { CeriosBuilderError } from "./builder-error";
 import { VISIBLE_VALUES, isBuilder } from "./builder-registry";
+import type { BuilderWithProperty } from "./cerios-builder";
 import type {
 	DeepReadonly,
 	DemandedKeys,
@@ -17,6 +18,7 @@ import type {
 	RemovedRequiredProperties,
 	RequiredFieldsRecord,
 	RequiredKeys,
+	UnionToIntersection,
 } from "./types";
 
 /**
@@ -1526,6 +1528,28 @@ export interface BaseViewRemovalApi<Data> {
 	 */
 	clearOptionalProperties(): this;
 }
+
+/**
+ * The `setProperty` member of the base-builder views (`AutoBuilderBase` / `ClassAutoBuilderBase`):
+ * one overload per settable base key, each typed like the generated setter for that key.
+ *
+ * A single generic signature (`<K extends keyof TBase>`) cannot be related: comparing a derived
+ * builder's `setProperty` to it means relating `Pick<Derived, K>` to `Pick<TBase, K>` for an
+ * unknown K, which fails, so every derived builder would be rejected. With one signature per
+ * concrete key, each overload relates the way the setter for that key does.
+ *
+ * Values are `NonNullable`, for the same reason as the base view's setters: a derived type may
+ * strengthen an optional base property to required.
+ *
+ * @template TBase - The base type the shared logic is written against
+ * @template Keys - The base keys `setProperty` accepts
+ * @internal
+ */
+export type BaseViewSetProperty<TBase extends object, Keys extends keyof TBase> = UnionToIntersection<
+	{
+		[K in Keys]-?: <Self>(this: Self, key: K, value: NonNullable<TBase[K]>) => BuilderWithProperty<Self, TBase, K>;
+	}[Keys]
+>;
 
 /**
  * Whether the object has an own property with exactly this name.

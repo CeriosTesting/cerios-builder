@@ -1,5 +1,6 @@
 import {
 	BaseViewRemovalApi,
+	BaseViewSetProperty,
 	BuilderInit,
 	CommonAutoBuilderApi,
 	DirectSetterKey,
@@ -130,7 +131,7 @@ export type AutoBuilderConstructor<T extends object> = (abstract new (
  *   properties through the derived builder's own setter instead.
  * - Of the build/state API only the members every derived builder can satisfy are visible:
  *   `buildPartial`, `buildUnsafe`, `buildWithoutCompileTimeValidation`, and `clone`,
- *   `addValidator`, `removeRequiredProperty`, `clearOptionalProperties` (in the same
+ *   `addValidator`, `removeRequiredProperty`, `clearOptionalProperties`, `setProperty` (in the same
  *   generic-`Self` shape the setters use, so they keep returning the concrete builder type).
  *   The validated build variants gate on a brand the base view cannot know, and members like
  *   `setRequiredFields` take types contravariant in TBase; either would reject every derived
@@ -169,6 +170,11 @@ export type AutoBuilderBase<TBase extends object> = abstract new (
 		clone<Self>(this: Self): Self;
 		/** Adds a custom validator that runs during build. */
 		addValidator<Self>(this: Self, validator: (obj: Partial<TBase>) => boolean | string): Self;
+		/**
+		 * Sets one base property, typed like the setters here; see `setProperty` on the builder. For
+		 * a property without a generated setter: a symbol key, or a name like `buildProp`.
+		 */
+		setProperty: BaseViewSetProperty<TBase, keyof TBase>;
 	};
 
 /**
