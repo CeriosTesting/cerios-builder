@@ -102,6 +102,8 @@ person.greet(); // "Hi, Alice"
 person instanceof Person; // true
 ```
 
+For a **generic class**, pass the class type as a type argument: `CeriosClassAutoBuilder<Box<number>>(Box)`. TypeScript cannot choose the type parameters from the class alone. When the constructor takes data that mentions them (`constructor(data?: Partial<Box<T>>)`), the call is a compile error whose message says to pass the type argument. With `construct`, the type parameters become `any` and the setters accept anything.
+
 ### How the class constructor is used
 
 Unless you pass [`construct`](#making-the-instance-yourself-construct), `build()` calls `new Person(data)` with a copy of the values set on the builder, then fills in what the constructor left out:

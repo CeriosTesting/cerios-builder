@@ -25,7 +25,7 @@ import {
 	DataPropertiesOnly,
 	WritableDataProperties,
 } from "./cerios-class-builder";
-import { BuilderTargetMarker, IsSingleKey, WritableKeys } from "./types";
+import { BuilderTargetMarker, IfEquals, IsSingleKey, WritableKeys } from "./types";
 
 /**
  * The class setter maps for T, with each setter accepting `V[K]`. Only writable data
@@ -364,6 +364,30 @@ const RUNTIME_CACHE = new WeakMap<object, ClassAutoBuilderConstructor<object>>()
 const CONSTRUCT_RUNTIME_CACHE = new WeakMap<object, WeakMap<object, ClassAutoBuilderConstructor<object>>>();
 
 /**
+ * Fails a `CeriosClassAutoBuilder` call whose class type could not be inferred.
+ *
+ * For a generic class (`class Box<T>`) whose constructor takes data that mentions its type
+ * parameter, TypeScript cannot choose the type parameter and infers the class type as
+ * `object`. The builder would then have no setters, without any error. This check turns that
+ * into an error at the call: the property name is the fix,
+ * `CeriosClassAutoBuilder<Box<number>>(Box)`.
+ *
+ * It is the `this` parameter of the overloads, not part of a parameter type: there it takes no
+ * part in inferring T, which an intersection with the constructor parameter would change.
+ *
+ * @template T - The inferred class type
+ * @internal
+ */
+type ClassTypeInferred<T, Result> = IfEquals<
+	T,
+	object,
+	{
+		readonly "Pass the class type as a type argument, e.g. CeriosClassAutoBuilder<Box<number>>(Box)": never;
+	},
+	Result
+>;
+
+/**
  * Creates a base class with automatic bare-name setters for every **writable** data
  * property of the class T. Building instantiates the real class, so methods, getters, and
  * decorators are preserved. Methods, getter-only accessors, and `readonly` fields get no
@@ -406,7 +430,7 @@ const CONSTRUCT_RUNTIME_CACHE = new WeakMap<object, WeakMap<object, ClassAutoBui
 export function CeriosClassAutoBuilder<T extends object>(
 	classConstructor: ClassConstructor<T>,
 	options?: NoInfer<ClassAutoBuilderOptions<T>>,
-): ClassAutoBuilderConstructor<T>;
+): ClassTypeInferred<T, ClassAutoBuilderConstructor<T>>;
 /**
  * Creates a class auto builder for a class whose constructor does not take one data object,
  * such as positional parameters or an abstract class. `construct` makes the instance.
@@ -419,7 +443,7 @@ export function CeriosClassAutoBuilder<T extends object>(
 export function CeriosClassAutoBuilder<T extends object>(
 	classConstructor: abstract new (...args: never[]) => T,
 	options: NoInfer<Required<ClassAutoBuilderOptions<T>>>,
-): ClassAutoBuilderConstructor<T>;
+): ClassTypeInferred<T, ClassAutoBuilderConstructor<T>>;
 /**
  * Creates a class auto builder for a class whose constructor is `private` or `protected`, so
  * only the class itself can make an instance (`Token.of(value)`). `construct` makes it.
@@ -432,7 +456,7 @@ export function CeriosClassAutoBuilder<T extends object>(
 export function CeriosClassAutoBuilder<T extends object>(
 	classConstructor: { readonly prototype: T },
 	options: NoInfer<Required<ClassAutoBuilderOptions<T>>>,
-): ClassAutoBuilderConstructor<T>;
+): ClassTypeInferred<T, ClassAutoBuilderConstructor<T>>;
 export function CeriosClassAutoBuilder<T extends object>(
 	classConstructorArgument: { readonly prototype: T },
 	options?: ClassAutoBuilderOptions<T>,
