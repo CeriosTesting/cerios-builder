@@ -21,7 +21,7 @@ import {
 	RemovedRequiredProperties,
 	RequiredFieldsRecord,
 	RequiredKeys,
-	CompleteOfMarker,
+	SettableOfMarker,
 	SettableKeysOf,
 	UnionToIntersection,
 	WithRemovedRequiredProperties,
@@ -140,12 +140,12 @@ type BuilderTargetOf<B> =
  */
 export type BuilderWith<
 	B extends KeysFrom,
-	S extends keyof CompleteOfMarker<KeysFrom> | EveryProperty = EveryProperty,
+	S extends keyof SettableOfMarker<KeysFrom> | EveryProperty = EveryProperty,
 	KeysFrom extends BuilderTargetMarker<object> = B,
 > = B &
 	([S] extends [EveryProperty]
-		? InternalBuilderBrand<CompleteOfMarker<KeysFrom>>
-		: BuilderWithBrand<CompleteOfMarker<KeysFrom>, Exclude<S, EveryProperty>>);
+		? InternalBuilderBrand<SettableOfMarker<KeysFrom>>
+		: BuilderWithBrand<SettableOfMarker<KeysFrom>, Exclude<S, EveryProperty>>);
 
 /**
  * Unique symbol behind {@link EveryProperty}.
@@ -154,10 +154,10 @@ export type BuilderWith<
 declare const __everyProperty: unique symbol;
 
 /**
- * The keys `BuilderWith` uses when none are given: every property, as a complete builder holds
- * them. A marker instead of the key union, because the key union of `this` (in an instance
- * method) cannot be listed, so `BuilderWith<this>` never compiled. The values of a complete
- * builder can be: see {@link CompleteOfMarker}.
+ * The keys `BuilderWith` uses when none are given: every property a setter can set. A marker
+ * instead of the key union, because the key union of `this` (in an instance method) cannot be
+ * listed, so `BuilderWith<this>` never compiled. The properties themselves can be read from
+ * `this`: see {@link SettableOfMarker}.
  * @internal
  */
 type EveryProperty = typeof __everyProperty;
@@ -197,9 +197,9 @@ type EveryProperty = typeof __everyProperty;
  */
 export type BuilderWithout<
 	B extends KeysFrom,
-	S extends keyof CompleteOfMarker<KeysFrom>,
+	S extends keyof SettableOfMarker<KeysFrom>,
 	KeysFrom extends BuilderTargetMarker<object> = B,
-> = WithRemovedRequiredProperties<B, Extract<S, RequiredKeys<CompleteOfMarker<KeysFrom>>>>;
+> = WithRemovedRequiredProperties<B, Extract<S, RequiredKeys<SettableOfMarker<KeysFrom>>>>;
 
 type BuilderBaseFromFactoryReturn<R> = R extends (infer B) & InternalBuilderBrand<unknown> ? B : R;
 

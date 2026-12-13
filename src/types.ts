@@ -1,45 +1,38 @@
 /**
- * Unique symbol keying the phantom "what does this builder build" marker.
- * Never present at runtime - the property is declared optional and never assigned.
- * @internal
- */
-declare const __target: unique symbol;
-
-/**
- * Phantom marker carried by every builder, recording the type it builds.
+ * Type-only marker carried by every builder: the type it builds, and the properties a setter can
+ * set. Neither property exists at run time; both are declared optional and never assigned.
  *
- * This exists so `BuilderWith` can read the target type through an
- * *indexed access* (`B[typeof __target]`) rather than a conditional type. Conditional
- * types stay deferred when applied to the polymorphic `this` type, which would make
- * `BuilderWith<this, "name">` unusable inside a builder method; an indexed access
- * resolves against `this`'s constraint and works.
+ * This exists so `BuilderWith` can read these types through an *indexed access*
+ * (`B["~target"]`) rather than a conditional type. Conditional types stay deferred when applied
+ * to the polymorphic `this` type, which would make `BuilderWith<this, "name">` unusable inside a
+ * builder method; an indexed access resolves against `this`'s constraint and works.
+ *
+ * The keys are strings, not symbols. A declaration file written for code that uses a builder
+ * type (`declaration: true`, project references) may have to spell out these properties, and
+ * it can only name a symbol the code imports. The `~` keeps them out of the way: no type has a
+ * property of that name, and editors list such names last.
  *
  * @internal
  */
-export interface BuilderTargetMarker<T, Complete = T> {
-	readonly [__target]?: T;
+export interface BuilderTargetMarker<T, Settable = T> {
+	/** Type-only: the type this builder builds. Never set at run time. */
+	readonly "~target"?: T;
 	/**
-	 * The values a builder holds once every property is set: `T` for an object builder, the
-	 * writable data properties for a class builder. The same shape the build gate checks.
+	 * Type-only: the properties a setter can set, which `build()` checks: `T` for an object
+	 * builder, `WritableDataProperties<T>` for a class builder. Never set at run time.
 	 */
-	readonly [__complete]?: Complete;
+	readonly "~settable"?: Settable;
 }
-
-/**
- * Unique symbol keying the phantom "values of a complete builder" marker.
- * @internal
- */
-declare const __complete: unique symbol;
 
 /**
  * Reads the target type out of a builder type by indexed access. Uses `& {}` (an
  * intersection, which resolves on `this`) rather than `NonNullable`'s conditional form.
  * @internal
  */
-export type TargetOfMarker<B extends BuilderTargetMarker<object>> = B[typeof __target] & {};
+export type TargetOfMarker<B extends BuilderTargetMarker<object>> = B["~target"] & {};
 
 /**
- * Reads the values of a complete builder out of a builder type, by indexed access like
+ * Reads the properties a setter can set out of a builder type, by indexed access like
  * {@link TargetOfMarker}.
  *
  * Unlike a key union read from `this` (`keyof TargetOfMarker<this>`), this resolves inside a
@@ -47,7 +40,7 @@ export type TargetOfMarker<B extends BuilderTargetMarker<object>> = B[typeof __t
  * builder class. So `BuilderWith<this>` can be checked where it is written.
  * @internal
  */
-export type CompleteOfMarker<B extends BuilderTargetMarker<object>> = B[typeof __complete] & {};
+export type SettableOfMarker<B extends BuilderTargetMarker<object>> = B["~settable"] & {};
 
 /**
  * Helper to extract only data properties (exclude methods) from a class type.
@@ -60,15 +53,12 @@ export type DataPropertiesOnly<T> = {
 
 /**
  * The keys of what builder B builds that a helper type can count as set: every key for an
- * object builder, the data properties for a class builder (whose methods are never set).
- *
- * A class builder is recognised by `addInstanceValidator`, which only class builders have; on
- * an object builder that name is reserved, so a property called that gets the setter
- * `addInstanceValidatorProp` instead.
+ * object builder, the writable data properties for a class builder. Read from the builder's
+ * {@link BuilderTargetMarker}.
  *
  * @internal
  */
-export type SettableKeysOf<B extends BuilderTargetMarker<object>> = keyof CompleteOfMarker<B>;
+export type SettableKeysOf<B extends BuilderTargetMarker<object>> = keyof SettableOfMarker<B>;
 
 /**
  * Unique symbol keying the phantom "removed required properties" marker.
