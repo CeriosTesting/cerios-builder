@@ -9,4 +9,4 @@ new PersonBuilder().addValidator((p) => p.isAdult?.() ?? "not an adult");
 // was accepted and always failed at runtime; now a compile error
 ```
 
-A validator that calls a method of the class no longer compiles; move that check to `addInstanceValidator()`, which receives the instance. A validator written as a function with a `Partial<Person>` parameter still compiles. `BuilderInit<T, P, Data>` now types its `validators` with `Data`, which is `T` for object builders, so `CeriosAutoBuilder` is not affected.
+The same applies to `addValidator()` inside a base-builder function (`ClassAutoBuilderBase`). A validator that calls a method of the class no longer compiles; move that check to `addInstanceValidator()`, which receives the instance. A validator written as a function with a `Partial<Person>` parameter still compiles. `BuilderInit<T, P, Data>` now types its `validators` with `Data`, which is `T` for object builders, so `CeriosAutoBuilder` is not affected.

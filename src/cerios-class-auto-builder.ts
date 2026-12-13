@@ -173,8 +173,8 @@ export type ClassAutoBuilderBase<TBase extends object> = abstract new (
 	BaseViewRemovalApi<DataPropertiesOnly<TBase>> & {
 		/** Creates an independent copy of the builder with deep-cloned state. */
 		clone<Self>(this: Self): Self;
-		/** Adds a custom validator that runs during build. */
-		addValidator<Self>(this: Self, validator: (obj: Partial<TBase>) => boolean | string): Self;
+		/** Adds a custom validator that runs during build; it receives the collected values, without the methods. */
+		addValidator<Self>(this: Self, validator: (obj: Partial<DataPropertiesOnly<TBase>>) => boolean | string): Self;
 		/** Adds a validator that checks the built instance; see `addInstanceValidator` on the builder. */
 		addInstanceValidator<Self>(this: Self, validator: (instance: TBase) => boolean | string): Self;
 	};

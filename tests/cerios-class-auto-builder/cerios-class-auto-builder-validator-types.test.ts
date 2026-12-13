@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { BuilderInit } from "../../src/auto-builder-core";
+import { BuilderExtension, BuilderInit } from "../../src/auto-builder-core";
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
-import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
+import { CeriosClassAutoBuilder, ClassAutoBuilderBase } from "../../src/cerios-class-auto-builder";
 import { ClassPath, DataPropertiesOnly } from "../../src/cerios-class-builder";
 
 // An addValidator() validator runs before the class is instantiated: it receives the collected
@@ -75,5 +75,25 @@ describe("the parameter of a class builder's validator", () => {
 			expectTypeOf(candidate).toEqualTypeOf<Partial<User>>();
 			return true;
 		});
+	});
+});
+
+describe("the parameter of a validator added in a base-builder function", () => {
+	it("lists the base class's data properties and not its methods", () => {
+		// oxlint-disable-next-line typescript/explicit-function-return-type -- the return type names the class declared inside; BuilderExtension is applied in the return statement
+		function SharedRules<TBuilder extends ClassAutoBuilderBase<Person>>(Builder: TBuilder) {
+			abstract class Shared extends Builder {
+				adultsOnly(): this {
+					return this.addValidator((candidate) => {
+						expectTypeOf(candidate).toEqualTypeOf<Partial<DataPropertiesOnly<Person>>>();
+						return (candidate.age ?? 0) >= 18 || "Must be an adult";
+					});
+				}
+			}
+			return Shared as BuilderExtension<TBuilder, Shared>;
+		}
+		class SharedBuilder extends SharedRules(CeriosClassAutoBuilder(Person)) {}
+
+		expect(() => new SharedBuilder().adultsOnly().name("Kid").age(10).build()).toThrow("Must be an adult");
 	});
 });
