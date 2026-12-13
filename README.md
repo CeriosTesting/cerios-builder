@@ -179,22 +179,45 @@ class AddressBuilder extends CeriosAutoBuilder<Address>() {
 
 Pick the form by **where the method lives**, then list the **keys it sets** (leave them out when it sets every key):
 
-| Where the method lives                                                                        | Return type                                                                                                                                       |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `static` factory, nothing preset                                                              | `AddressBuilder`                                                                                                                                  |
-| `static` factory, some keys preset                                                            | `BuilderWith<AddressBuilder, "country">`                                                                                                          |
-| `static` factory, every key preset                                                            | `BuilderWith<AddressBuilder>`                                                                                                                     |
-| Instance method                                                                               | `BuilderWith<this, "city", AddressBuilder>` (several keys: `"city" \| "street"`)                                                                  |
-| Instance method that sets every key                                                           | `BuilderWith<this>`                                                                                                                               |
-| Shared method in a [base-builder function](#sharing-custom-methods-the-base-builder-function) | `BuilderWith<this, "tags">`, the only place without the class, since there is no class to name                                                    |
-| Instance method that removes keys                                                             | `BuilderWithout<this, "name", AddressBuilder>`, see [Removing in a custom method](#removing-in-a-custom-method)                                   |
-| Class builders                                                                                | the same types; on a class builder the keys are its data properties, and `BuilderWith<PersonBuilder>` means every data property that has a setter |
+| Where the method lives                                                                        | Return type                                                                                                                                                  |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `static` factory, nothing preset                                                              | `AddressBuilder`                                                                                                                                             |
+| `static` factory, some keys preset                                                            | `BuilderWith<AddressBuilder, "country">`                                                                                                                     |
+| `static` factory, every key preset                                                            | `BuilderWith<AddressBuilder>`                                                                                                                                |
+| Instance method                                                                               | `BuilderWith<this, "city", AddressBuilder>` (several keys: `"city" \| "street"`)                                                                             |
+| Instance method that sets every key                                                           | `BuilderWith<this>`                                                                                                                                          |
+| Instance method that another custom method calls                                              | `BuilderWith<Self, "city", AddressBuilder>` with `<Self extends AddressBuilder>(this: Self)`, see [below](#a-custom-method-that-calls-another-custom-method) |
+| Shared method in a [base-builder function](#sharing-custom-methods-the-base-builder-function) | `BuilderWith<this, "tags">`, the only place without the class, since there is no class to name                                                               |
+| Instance method that removes keys                                                             | `BuilderWithout<this, "name", AddressBuilder>`, see [Removing in a custom method](#removing-in-a-custom-method)                                              |
+| Class builders                                                                                | the same types; on a class builder the keys are its data properties, and `BuilderWith<PersonBuilder>` means every data property that has a setter            |
 
 - **Static factories start with the class**: there is no `this` yet, so the chain starts empty.
 - **Instance methods start with `this`**: `this` keeps everything set earlier in the chain. Naming the class there instead would return a plain `AddressBuilder` and discard that, so `build()` would stop compiling.
 - **The class at the end only gives autocomplete**: editors cannot list property names for `this`, so they look them up in the class. It does not change the type. In a new method, type the class first (`BuilderWith<this, "", AddressBuilder>`), then fill in the quotes.
 
 > **Tip:** VS Code only suggests inside quotes when you type the opening quote or press **Ctrl+Space**. To get suggestions while typing inside a string, set `"editor.quickSuggestions": { "strings": "on" }`.
+
+### A custom method that calls another custom method
+
+Give the method that gets called a generic `this` parameter. With a plain `this` (or a `BuilderWith<this, ...>` return type), TypeScript resolves the called method on the builder class, so what the earlier call in the chain set is lost and `build()` reports it missing:
+
+```typescript
+class UserBuilder extends CeriosAutoBuilder<User>() {
+	withId<Self extends UserBuilder>(this: Self): BuilderWith<Self, "id", UserBuilder> {
+		return this.id("1");
+	}
+
+	withName<Self extends UserBuilder>(this: Self): BuilderWith<Self, "name", UserBuilder> {
+		return this.name("n");
+	}
+
+	complete<Self extends UserBuilder>(this: Self): BuilderWith<Self, "id" | "name", UserBuilder> {
+		return this.withId().withName();
+	}
+}
+```
+
+`Self` is the builder the method is called on, with everything set so far, the same way the generated setters are typed. Chaining generated setters (`this.id("1").name("n")`) needs nothing extra.
 
 ### Builder fields
 
@@ -814,6 +837,7 @@ The values are for reading only: the object is frozen, and changing it would not
 - **Validators on a class builder receive the collected values, not an instance.** They run before the class is instantiated, so `person instanceof Person` is `false`, and getters and anything the constructor derives are not there. The parameter type (`Partial<DataPropertiesOnly<Person>>`) leaves out the methods, but still lists getters, which TypeScript cannot tell apart from fields. Use [`addInstanceValidator()`](#validating-the-built-instance-addinstancevalidator) for a check that needs the instance.
 - **A class field with a default value still has to be set** to pass the compile-time check. `status: string = "open"` and `status!: string` are the same type, so the builder cannot know the class supplies the value. The default is still applied when you skip the setter and call `buildUnsafe()`; the usual answer is a factory that sets it (`static createWithDefaults(): BuilderWith<TicketBuilder, "status">`). A runtime `requiredFields` entry does count the default: see [Required Fields](#-required-fields-and-validators).
 - **A class that keeps state in `#private` fields, a closure or a `WeakMap`** cannot be copied field by field, and the builder cannot detect that. Give it a [`builderClone`](#classes-the-builder-cannot-copy-builderclone) method.
+- **A custom method that calls another custom method loses what the first one set**, unless the called method has a generic `this` parameter. See [A custom method that calls another custom method](#a-custom-method-that-calls-another-custom-method).
 - **`expect(builder).toEqual(expect.any(ProductBuilder))` fails.** A builder answers test frameworks as a matcher that matches only an equal builder (see [A forgotten `.build()`](#a-forgotten-build)). When both values are matchers, Vitest, Jest and Playwright call neither and compare the two structurally. Use `expect(builder).toBeInstanceOf(ProductBuilder)`.
 
 ## ⬆️ Upgrading from 1.x
