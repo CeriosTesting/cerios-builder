@@ -30,6 +30,7 @@ Version 2.0 removes everything 1.x deprecated and changes the behaviours below. 
    To keep clearing every property, configure an empty list: `super(data, { requiredFields: [] })`.
 
 7. **A class builder's validator is typed without the class's methods.** An `addValidator()` validator, and one in the constructor's `validators` option, runs before the class is instantiated and receives the collected values. Its parameter is now `Partial<DataPropertiesOnly<Person>>` instead of `Partial<Person>`, so a validator that calls a method of the class no longer compiles. It never had the method at runtime: move the check to `addInstanceValidator()`, which receives the instance. A validator written as a function with a `Partial<Person>` parameter still compiles.
+8. **A class builder's runtime required fields count what the class supplies.** A required field the builder did not set is looked up on the instance before it is reported as missing, so a field initializer (`status = "open"`) or a value the constructor derives satisfies it. A build that threw `MISSING_REQUIRED_FIELDS` for such a field now succeeds. In that case the class is constructed before the build fails or succeeds, where 1.x failed without constructing it; if the constructor throws, the missing fields are reported with its error as `cause`.
 
 ## Migrating from the hand-written builders
 

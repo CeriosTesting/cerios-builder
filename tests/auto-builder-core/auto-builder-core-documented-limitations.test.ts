@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { CeriosBuilderError } from "../../src/builder-error";
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
 import { ClassBuilderWith } from "../../src/cerios-class-builder";
@@ -98,21 +97,6 @@ describe("documented limitations", () => {
 
 		expect(builder.buildUnsafe().status).toBe("open");
 		expect(TicketBuilder.createWithDefaults().title("Broken").build().status).toBe("open");
-	});
-
-	it("a runtime required field counts what was set on the builder, not a default the class supplies", () => {
-		const builder = new TicketBuilder({}, { requiredFields: ["status", "title"] }).title("Broken");
-
-		let thrown: unknown;
-		try {
-			builder.buildWithoutCompileTimeValidation();
-		} catch (error) {
-			thrown = error;
-		}
-
-		expect(thrown).toBeInstanceOf(CeriosBuilderError);
-		expect((thrown as CeriosBuilderError).missingFields).toEqual(["status"]);
-		expect(builder.status("open").buildWithoutCompileTimeValidation().status).toBe("open");
 	});
 
 	it("JSON.stringify(builder) shows the builder's fields, not the object being built", () => {

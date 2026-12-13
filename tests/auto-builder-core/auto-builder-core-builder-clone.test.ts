@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { builderClone, deepClone } from "../../src/auto-builder-core";
+import { builderClone, deepClone, deepCloneState } from "../../src/auto-builder-core";
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
 
@@ -207,5 +207,13 @@ describe("builderClone - builders", () => {
 
 		expect(order).toBeInstanceOf(Order);
 		expect(order.total.cents).toBe(500);
+	});
+});
+
+describe("deepCloneState - a state that is not an object", () => {
+	it("returns a primitive or null as it is", () => {
+		expect(deepCloneState(null)).toBeNull();
+		expect(deepCloneState(undefined)).toBeUndefined();
+		expect(deepCloneState(1)).toBe(1);
 	});
 });

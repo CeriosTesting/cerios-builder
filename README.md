@@ -301,6 +301,8 @@ A path follows nested objects only. It stops at an array (a `readonly` array or 
 
 > Deriving the list from the type alone is not possible — types are erased before runtime, so the keys must exist as a value somewhere.
 
+On a class builder, a required field the builder did not set counts as set when the class supplies it, through a field initializer (`status = "open"`) or its constructor. The builder then constructs the class and looks the field up on the instance before it reports the field as missing. If the constructor throws while a required field is not set, the build reports the missing fields in a `CeriosBuilderError` whose `cause` is the constructor's error.
+
 ### Dynamic requirements: `setRequiredFields()`
 
 When the list depends on data you only have at runtime:
@@ -755,7 +757,7 @@ test("free products skip payment", () => {
 - **A property literally named `<builder member>Prop`** (`buildProp`, `cloneProp`, `thenProp`, …) gets no setter. That name is taken by the `Prop`-suffixed setter of the property `build`, `clone` or `then`, and generating both would be ambiguous. If such a property is required, `build()` still asks for it — set it through `new Builder({ buildProp: value })` or `Builder.from(instance)`.
 - **A union type as the target only gets setters for the keys every member has.** For `type Shape = { kind: "circle"; radius: number } | { kind: "square"; side: number }`, the builder has a `kind` setter and nothing else, and `build()` cannot pass the compile-time check (its error mentions a `this` of type `never`). Write one builder per member — `CeriosAutoBuilder<Circle>()` and `CeriosAutoBuilder<Square>()` — and let each `build()` return its own member of the union.
 - **Validators on a class builder receive the collected values, not an instance.** They run before the class is instantiated, so `person instanceof Person` is `false`, and getters and anything the constructor derives are not there. The parameter type (`Partial<DataPropertiesOnly<Person>>`) leaves out the methods, but still lists getters, which TypeScript cannot tell apart from fields. Use [`addInstanceValidator()`](#validating-the-built-instance-addinstancevalidator) for a check that needs the instance.
-- **A class field with a default value still has to be set** to pass the compile-time check. `status: string = "open"` and `status!: string` are the same type, so the builder cannot know the class supplies the value. The default is still applied when you skip the setter and call `buildUnsafe()`; the usual answer is a factory that sets it (`static createWithDefaults(): ClassBuilderWith<TicketBuilder, "status">`). A runtime `requiredFields` entry for such a field works the same way: it counts what was set on the builder. The check runs before the class is instantiated, so the field is reported as missing even though the instance would have had the default.
+- **A class field with a default value still has to be set** to pass the compile-time check. `status: string = "open"` and `status!: string` are the same type, so the builder cannot know the class supplies the value. The default is still applied when you skip the setter and call `buildUnsafe()`; the usual answer is a factory that sets it (`static createWithDefaults(): ClassBuilderWith<TicketBuilder, "status">`). A runtime `requiredFields` entry does count the default: see [Required Fields](#-required-fields-and-validators).
 - **`JSON.stringify(builder)` shows the builder's internals, not the object being built.** `JSON.stringify({ user: UserBuilder.create().id("1") })` gives `{"user":{"_actual":{"id":"1"},"_validators":[]}}`. If a request body looks like that, a `.build()` is missing. Serialise the built object, or `builder.buildPartial()` for what has been set so far.
 - **A class that keeps state in `#private` fields, a closure or a `WeakMap`** cannot be copied field by field, and the builder cannot detect that. Give it a [`builderClone`](#classes-the-builder-cannot-copy-builderclone) method.
 
@@ -769,6 +771,7 @@ test("free products skip payment", () => {
 - A validator that throws is reported as a failed validation, in a `CeriosBuilderError` whose `cause` is the thrown error.
 - `clearOptionalProperties()` throws when the builder has no configured `requiredFields`, instead of removing every property.
 - A class builder's `addValidator()` validator is typed `Partial<DataPropertiesOnly<Person>>`, without the class's methods, which it never received.
+- A class builder's runtime `requiredFields` count a value the class supplies itself, such as a field initializer.
 
 ## 📚 API Reference
 

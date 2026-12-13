@@ -181,6 +181,37 @@ function shouldAssign<T extends object>(
 }
 
 /**
+ * Constructs the target class from the builder's state, without any check.
+ *
+ * Values the constructor derived from the data are left alone; the rest are assigned
+ * afterwards, per key - see `shouldAssign`.
+ */
+function constructTarget<T extends object>(ctor: ClassConstructor<T>, actual: Partial<T>): T {
+	// Constructed from a copy: handing the builder's state to the constructor made the built
+	// instance alias the builder's own nested state, so mutating the result mutated the builder -
+	// and `buildDeepFrozen()` froze the builder in place, silently dropping every later
+	// write. The object builder does the same through `snapshot()`.
+	const data = deepCloneState(actual);
+	const instance = new ctor(data);
+
+	// The write-path guards keep getter-only accessor keys out of the state; filtering
+	// here as well keeps [[Set]] from ever reaching a get-only accessor (which throws a
+	// bare TypeError) should a future write path miss the guard.
+	const getterOnly = getterOnlyKeys(ctor);
+	// Symbol keys included, so a symbol-keyed value in the builder state reaches the
+	// instance even when the constructor does not take the data over itself.
+	const dataKeys = ownEnumerableKeys(data).filter(
+		(key) => typeof key !== "string" || !getterOnly.has(key),
+	) as (keyof T)[];
+	for (const key of dataKeys) {
+		if (shouldAssign(ctor, instance, data, key)) {
+			(instance as Partial<T>)[key] = data[key];
+		}
+	}
+	return instance;
+}
+
+/**
  * Rejects writes to a getter-only accessor of the target class.
  *
  * Without this, the value sat in the builder state until build, where assigning it threw
@@ -526,58 +557,65 @@ export abstract class CeriosClassBuilder<T extends object> {
 	}
 
 	/**
-	 * Runs both runtime checks, throwing on the first failure.
+	 * Runs the required-fields check and the validators, throwing on the first failure.
 	 *
-	 * The single copy of what used to be an identical nine-line block in all six validating
-	 * build variants. Centralising it is what lets the thrown error name the method the
-	 * caller actually invoked instead of always saying "build".
+	 * Shared by all six validating build variants, so the thrown error names the method the
+	 * caller invoked.
 	 *
 	 * @param methodName - The build variant being run, used in the error message
+	 * @param missing - The required fields that are missing
+	 * @param missingCause - The error that explains the missing fields, if any
 	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
-	private assertValid(methodName: string): void {
-		throwIfInvalid(methodName, this.validateRequiredFields(), () => this.runValidators());
+	private assertValid(
+		methodName: string,
+		missing: ReadonlyArray<string>,
+		missingCause?: { readonly error: unknown },
+	): void {
+		throwIfInvalid(methodName, missing, () => this.runValidators(), missingCause);
 	}
 
 	/**
-	 * Instantiates the target class from the current state.
+	 * Instantiates the target class from the current state. Only the build variants that
+	 * validate pass their name, and get every runtime check, in this order: the required
+	 * fields, the validators, then the instance validators on the finished instance (before a
+	 * frozen or sealed variant hardens it).
 	 *
-	 * The single copy of what used to be an identical eight-line block in all eight build
-	 * variants. Values the constructor derived from the data are left alone; the rest are
-	 * assigned afterwards, per key - see `shouldAssign`.
+	 * A required field the builder did not set may still be supplied by the class, through a
+	 * field initializer or its constructor. Such a field is looked up on the instance before
+	 * it is reported as missing, so in that case only the class is constructed before the
+	 * checks. If the constructor throws then, the missing fields are reported with its error
+	 * as the cause: a constructor that cannot cope with absent data is the likely reason.
+	 *
+	 * @param validatedBy - The validating build variant being run, used in error messages
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
 	private instantiate(validatedBy?: string): T {
 		const ctor = this.getClassConstructor();
-		// Constructed from a copy: handing `this._actual` to the constructor made the built instance
-		// alias the builder's own nested state, so mutating the result mutated the builder -
-		// and `buildDeepFrozen()` froze the builder in place, silently dropping every later
-		// write. The object builder does the same through `snapshot()`.
-		const data = deepCloneState(this._actual);
-		const instance = new ctor(data);
-
-		// The write-path guards keep getter-only accessor keys out of the state; filtering
-		// here as well keeps [[Set]] from ever reaching a get-only accessor (which throws a
-		// bare TypeError) should a future write path miss the guard.
-		const getterOnly = getterOnlyKeys(ctor);
-		// Symbol keys included, so a symbol-keyed value in the builder state reaches the
-		// instance even when the constructor does not take the data over itself.
-		const dataKeys = ownEnumerableKeys(data).filter(
-			(key) => typeof key !== "string" || !getterOnly.has(key),
-		) as (keyof T)[];
-		for (const key of dataKeys) {
-			if (shouldAssign(ctor, instance, data, key)) {
-				(instance as Partial<T>)[key] = data[key];
-			}
+		if (validatedBy === undefined) {
+			return constructTarget(ctor, this._actual);
 		}
 
-		// Only the build variants that validate pass their name. The instance validators see
-		// the finished instance, before a frozen or sealed variant hardens it.
-		if (validatedBy !== undefined && this._validators.some((validator) => INSTANCE_VALIDATORS.has(validator))) {
+		const notSetOnBuilder = this.validateRequiredFields();
+		let instance: T;
+		if (notSetOnBuilder.length === 0) {
+			this.assertValid(validatedBy, []);
+			instance = constructTarget(ctor, this._actual);
+		} else {
+			try {
+				instance = constructTarget(ctor, this._actual);
+			} catch (error) {
+				this.assertValid(validatedBy, notSetOnBuilder, { error });
+				throw error;
+			}
+			this.assertValid(validatedBy, findMissingRequiredFields(instance, notSetOnBuilder));
+		}
+
+		if (this._validators.some((validator) => INSTANCE_VALIDATORS.has(validator))) {
 			throwIfInvalid(validatedBy, [], () =>
 				runValidatorsAgainst(this._validators, instance, (validator) => !INSTANCE_VALIDATORS.has(validator)),
 			);
 		}
-
 		return instance;
 	}
 
@@ -837,8 +875,6 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 */
 	build<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
 		const builder = asClassBuilder<T>(this);
-		builder.assertValid("build");
-
 		const instance = builder.instantiate("build");
 		return instance;
 	}
@@ -868,8 +904,6 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @throws {Error} If required fields are missing or validation fails
 	 */
 	buildWithoutCompileTimeValidation(): T {
-		this.assertValid("buildWithoutCompileTimeValidation");
-
 		const instance = this.instantiate("buildWithoutCompileTimeValidation");
 		return instance;
 	}
@@ -904,8 +938,6 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 */
 	buildFrozen<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): Readonly<T> {
 		const builder = asClassBuilder<T>(this);
-		builder.assertValid("buildFrozen");
-
 		const instance = builder.instantiate("buildFrozen");
 		return Object.freeze(instance);
 	}
@@ -918,8 +950,6 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 */
 	buildDeepFrozen<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): DeepReadonly<T> {
 		const builder = asClassBuilder<T>(this);
-		builder.assertValid("buildDeepFrozen");
-
 		const instance = builder.instantiate("buildDeepFrozen");
 		return deepHarden(instance, "freeze") as DeepReadonly<T>;
 	}
@@ -932,8 +962,6 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 */
 	buildSealed<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
 		const builder = asClassBuilder<T>(this);
-		builder.assertValid("buildSealed");
-
 		const instance = builder.instantiate("buildSealed");
 		return Object.seal(instance);
 	}
@@ -946,8 +974,6 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 */
 	buildDeepSealed<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
 		const builder = asClassBuilder<T>(this);
-		builder.assertValid("buildDeepSealed");
-
 		const instance = builder.instantiate("buildDeepSealed");
 		return deepHarden(instance, "seal");
 	}

@@ -124,6 +124,7 @@ export function throwIfInvalid(
 	methodName: string,
 	missing: ReadonlyArray<string>,
 	validation: () => ValidatorFailures,
+	missingCause?: { readonly error: unknown },
 ): void {
 	if (missing.length > 0) {
 		throw new CeriosBuilderError(
@@ -131,6 +132,7 @@ export function throwIfInvalid(
 				"If an incomplete object is intended (e.g. a negative test), use buildUnsafe() or buildPartial().",
 			missing,
 			[],
+			missingCause === undefined ? {} : { cause: missingCause.error },
 		);
 	}
 
