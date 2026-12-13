@@ -10,6 +10,7 @@ import {
 	deepCloneState,
 	throwRemovedConstructorArguments,
 	toRequiredPaths,
+	typeOfValue,
 } from "./auto-builder-core";
 import { CeriosBuilderError } from "./builder-error";
 import { registerBuilder } from "./builder-state";
@@ -250,35 +251,78 @@ function assertClassAutoBuilderOptions(options: unknown): void {
 	if (options === undefined) {
 		return;
 	}
-	const fail = (problem: string): never => {
+	const problem = optionsShapeProblem(options) ?? constructProblem((options as { construct?: unknown }).construct);
+	if (problem !== undefined) {
 		throw new CeriosBuilderError(
 			`Invalid CeriosClassAutoBuilder options: ${problem}. The options are { construct?: (data) => instance }.`,
 			[],
 			[],
 			{ code: "INVALID_OPTIONS" },
 		);
-	};
+	}
+}
+
+/**
+ * What is wrong with the factory options object itself, or `undefined` for a plain object with
+ * no other key than `construct`.
+ * @internal
+ */
+function optionsShapeProblem(options: unknown): string | undefined {
 	if (options === null || typeof options !== "object") {
-		fail(`expected an object but received ${options === null ? "null" : typeof options}`);
+		return `expected an object but received ${typeOfValue(options)}`;
 	}
 	if (Array.isArray(options)) {
 		// What the long-removed excluded-keys argument looked like.
-		fail("received an array. The factory takes no list of keys; every writable data property gets a setter");
+		return "received an array. The factory takes no list of keys; every writable data property gets a setter";
 	}
-	const unknownKeys = Object.keys(options as object).filter((key) => key !== "construct");
+	const prototype = Object.getPrototypeOf(options) as { constructor?: { name?: string } } | null;
+	if (prototype !== null && prototype !== Object.prototype) {
+		return `expected a plain object but received an instance of ${prototype.constructor?.name ?? "a class"}`;
+	}
+	const unknownKeys = Object.keys(options).filter((key) => key !== "construct");
 	if (unknownKeys.length > 0) {
-		fail(`unknown ${unknownKeys.length === 1 ? "key" : "keys"} ${unknownKeys.map((key) => `"${key}"`).join(", ")}`);
+		return `unknown ${unknownKeys.length === 1 ? "key" : "keys"} ${unknownKeys.map((key) => `"${key}"`).join(", ")}`;
 	}
-	const { construct } = options as { construct?: unknown };
+	return undefined;
+}
+
+/**
+ * What is wrong with the `construct` option, or `undefined` when it is absent or a function.
+ * @internal
+ */
+function constructProblem(construct: unknown): string | undefined {
 	if (construct !== undefined && typeof construct !== "function") {
-		fail(`construct must be a function but received ${construct === null ? "null" : typeof construct}`);
+		return `construct must be a function but received ${typeOfValue(construct)}`;
 	}
 	// A class cannot be called without `new`, so it failed at the first build with a bare TypeError.
 	if (typeof construct === "function" && isClass(construct)) {
-		fail(
-			`construct must be a function that makes the instance, such as (data) => new ${construct.name}(...), but received the class ${construct.name} itself`,
-		);
+		return `construct must be a function that makes the instance, such as (data) => new ${construct.name}(...), but received the class ${construct.name} itself`;
 	}
+	return undefined;
+}
+
+/**
+ * Rejects a first argument that is not a class, where the builder class is declared. An
+ * `undefined` class is the usual sign of a circular import, and failed with a `TypeError` about
+ * a weak map key.
+ *
+ * @throws {CeriosBuilderError} with code `INVALID_OPTIONS`
+ * @internal
+ */
+function assertClassArgument(classConstructor: unknown): void {
+	if (typeof classConstructor === "function") {
+		return;
+	}
+	const hint =
+		classConstructor === undefined
+			? " This is usually a circular import: the module that declares the class has not finished loading where the builder is declared."
+			: "";
+	throw new CeriosBuilderError(
+		`CeriosClassAutoBuilder expects a class, but received ${typeOfValue(classConstructor)}.${hint}`,
+		[],
+		[],
+		{ code: "INVALID_OPTIONS" },
+	);
 }
 
 /**
@@ -385,6 +429,7 @@ export function CeriosClassAutoBuilder<T extends object>(
 	classConstructorArgument: { readonly prototype: T },
 	options?: ClassAutoBuilderOptions<T>,
 ): ClassAutoBuilderConstructor<T> {
+	assertClassArgument(classConstructorArgument);
 	assertClassAutoBuilderOptions(options);
 	// Without `construct` only a constructor that takes the data object gets here (the first
 	// overload). With it, the constructor is never called by the builder, only used for

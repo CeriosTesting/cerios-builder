@@ -433,15 +433,15 @@ try {
 
 `code` names the kind of failure (its type is the exported `CeriosBuilderErrorCode`):
 
-| `code`                             | Thrown when                                                                             |
-| ---------------------------------- | --------------------------------------------------------------------------------------- |
-| `"MISSING_REQUIRED_FIELDS"`        | a configured required field is not set; `missingFields` lists them                      |
-| `"VALIDATION_FAILED"`              | a validator did not return `true`; `validationErrors` lists the messages                |
-| `"INVALID_OPTIONS"`                | the builder was given options it does not accept                                        |
-| `"UNSAFE_PROPERTY_KEY"`            | a key such as `__proto__` was set, which would change the object's prototype            |
-| `"READ_ONLY_ACCESSOR"`             | a value was set for a class's getter-only accessor                                      |
-| `"REQUIRED_FIELDS_NOT_CONFIGURED"` | `clearOptionalProperties()` was called on a builder without configured `requiredFields` |
-| `"BUILDER_SERIALIZED"`             | a builder was passed to `JSON.stringify`, which usually means a `.build()` is missing   |
+| `code`                             | Thrown when                                                                                                                                                                                                         |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"MISSING_REQUIRED_FIELDS"`        | a configured required field is not set; `missingFields` lists them                                                                                                                                                  |
+| `"VALIDATION_FAILED"`              | a validator did not return `true`; `validationErrors` lists the messages                                                                                                                                            |
+| `"INVALID_OPTIONS"`                | the builder or `CeriosClassAutoBuilder` was given an argument it does not accept: an unknown option, a validator that is not a function, something other than a class (`undefined` usually means a circular import) |
+| `"UNSAFE_PROPERTY_KEY"`            | a key such as `__proto__` was set, which would change the object's prototype                                                                                                                                        |
+| `"READ_ONLY_ACCESSOR"`             | a value was set for a class's getter-only accessor                                                                                                                                                                  |
+| `"REQUIRED_FIELDS_NOT_CONFIGURED"` | `clearOptionalProperties()` was called on a builder without configured `requiredFields`                                                                                                                             |
+| `"BUILDER_SERIALIZED"`             | a builder was passed to `JSON.stringify`, which usually means a `.build()` is missing                                                                                                                               |
 
 The `instanceof` check is also what makes this compile under `useUnknownInCatchVariables`.
 

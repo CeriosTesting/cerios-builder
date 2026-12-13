@@ -1128,22 +1128,67 @@ export function assertSafeKey(key: PropertyKey): void {
  * builder with *zero* required fields: validation then passed for every incomplete object.
  * Failing loudly is the only safe response.
  *
- * @throws {CeriosBuilderError} If the object has keys but none of them are `BuilderInit` keys
+ * The validators are checked too: one that is not a function failed only at the first build,
+ * with a bare `TypeError` reading its `name`.
+ *
+ * @throws {CeriosBuilderError} If the object has keys but none of them are `BuilderInit` keys,
+ * or `validators` is not an array of functions
  * @internal
  */
 export function assertBuilderInit(init: object): void {
 	const keys = Object.keys(init);
-	if (keys.length === 0 || keys.some((key) => key === "requiredFields" || key === "validators")) {
+	if (keys.length > 0 && !keys.some((key) => key === "requiredFields" || key === "validators")) {
+		throw invalidBuilderOptions(
+			`expected { requiredFields?, validators? } but received keys ${keys.map((key) => `"${key}"`).join(", ")}. ` +
+				"If you meant to declare required fields, wrap them: { requiredFields: { ... } }",
+		);
+	}
+	const { validators } = init as { validators?: unknown };
+	if (validators === undefined) {
 		return;
 	}
-	throw new CeriosBuilderError(
-		`Invalid builder options: expected { requiredFields?, validators? } but received keys ${keys
-			.map((key) => `"${key}"`)
-			.join(", ")}. ` + "If you meant to declare required fields, wrap them: { requiredFields: { ... } }.",
-		[],
-		[],
-		{ code: "INVALID_OPTIONS" },
-	);
+	if (!Array.isArray(validators)) {
+		throw invalidBuilderOptions(`validators must be an array of functions, but received ${typeOfValue(validators)}`);
+	}
+	validators.forEach((validator: unknown, index) => {
+		if (typeof validator !== "function") {
+			throw invalidBuilderOptions(
+				`validators[${index}] must be a function that returns true, false or an error message, but received ${typeOfValue(validator)}`,
+			);
+		}
+	});
+}
+
+/** The error for an invalid constructor options object; `problem` ends without a full stop. */
+function invalidBuilderOptions(problem: string): CeriosBuilderError {
+	return new CeriosBuilderError(`Invalid builder options: ${problem}.`, [], [], { code: "INVALID_OPTIONS" });
+}
+
+/**
+ * Rejects a validator that is not a function where it is added, instead of at the first build.
+ *
+ * @param validator - What was passed
+ * @param method - The method it was passed to, for the message
+ * @throws {CeriosBuilderError} with code `INVALID_OPTIONS`
+ * @internal
+ */
+export function assertValidator(validator: unknown, method: "addValidator" | "addInstanceValidator"): void {
+	if (typeof validator !== "function") {
+		throw new CeriosBuilderError(
+			`${method}() expects a function that returns true, false or an error message, but received ${typeOfValue(validator)}.`,
+			[],
+			[],
+			{ code: "INVALID_OPTIONS" },
+		);
+	}
+}
+
+/**
+ * Names the kind of value for an error message: `typeof`, with `null` told apart from objects.
+ * @internal
+ */
+export function typeOfValue(value: unknown): string {
+	return value === null ? "null" : typeof value;
 }
 
 /**

@@ -1,6 +1,7 @@
 import {
 	BuildableThis,
 	assertSafeKey,
+	assertValidator,
 	deepClone,
 	deepCloneState,
 	deepEquals,
@@ -46,14 +47,14 @@ export type ClassConstructor<T> = new (data?: Partial<T>) => T;
 export type ClassConstructFunction<T> = (data: Partial<DataPropertiesOnly<T>>) => T;
 
 /**
- * Getter-only accessor names per target class, computed once per class.
+ * Getter-only accessor keys per target class, computed once per class.
  * @internal
  */
-const GETTER_ONLY_KEYS_CACHE = new WeakMap<object, ReadonlySet<string>>();
+const GETTER_ONLY_KEYS_CACHE = new WeakMap<object, ReadonlySet<PropertyKey>>();
 
 /**
- * Collects the names on the class's prototype chain that resolve to an accessor with a
- * getter but no setter. The nearest descriptor wins, so a derived class that redeclares an
+ * Collects the keys on the class's prototype chain, string and symbol alike, that resolve to an
+ * accessor with a getter but no setter. The nearest descriptor wins, so a derived class that redeclares an
  * inherited getter-only accessor as a getter/setter pair makes the name writable again.
  *
  * `DataPropertiesOnly` cannot exclude these at the type level - a getter is structurally
@@ -61,16 +62,17 @@ const GETTER_ONLY_KEYS_CACHE = new WeakMap<object, ReadonlySet<string>>();
  *
  * @internal
  */
-function getterOnlyKeys(ctor: ClassConstructor<object>): ReadonlySet<string> {
+function getterOnlyKeys(ctor: ClassConstructor<object>): ReadonlySet<PropertyKey> {
 	const cached = GETTER_ONLY_KEYS_CACHE.get(ctor);
 	if (cached) {
 		return cached;
 	}
-	const keys = new Set<string>();
-	const seen = new Set<string>();
+	const keys = new Set<PropertyKey>();
+	const seen = new Set<PropertyKey>();
 	let proto: object | null = ctor.prototype as object | null;
 	while (proto && proto !== Object.prototype) {
-		for (const name of Object.getOwnPropertyNames(proto)) {
+		// Symbol keys too: a symbol-keyed getter failed at build with a bare TypeError.
+		for (const name of Reflect.ownKeys(proto)) {
 			if (seen.has(name)) {
 				continue;
 			}
@@ -257,9 +259,7 @@ function constructTarget<T extends object>(ctor: ClassConstructor<T>, actual: Pa
 	const getterOnly = getterOnlyKeys(ctor);
 	// Symbol keys included, so a symbol-keyed value in the builder state reaches the
 	// instance even when the constructor does not take the data over itself.
-	const dataKeys = ownEnumerableKeys(data).filter(
-		(key) => typeof key !== "string" || !getterOnly.has(key),
-	) as (keyof T)[];
+	const dataKeys = ownEnumerableKeys(data).filter((key) => !getterOnly.has(key)) as (keyof T)[];
 	for (const key of dataKeys) {
 		if (shouldAssign(ctor, instance, data, key)) {
 			(instance as Partial<T>)[key] = data[key];
@@ -279,9 +279,10 @@ function constructTarget<T extends object>(ctor: ClassConstructor<T>, actual: Pa
  * @internal
  */
 function assertNotGetterOnly(ctor: ClassConstructor<object>, key: PropertyKey): void {
-	if (typeof key === "string" && getterOnlyKeys(ctor).has(key)) {
+	if (getterOnlyKeys(ctor).has(key)) {
+		const name = typeof key === "symbol" ? key.toString() : `"${String(key)}"`;
 		throw new CeriosBuilderError(
-			`"${key}" is a getter-only accessor on ${ctor.name}; its value is computed by the class and cannot be set through the builder.`,
+			`${name} is a getter-only accessor on ${ctor.name}; its value is computed by the class and cannot be set through the builder.`,
 			[],
 			[],
 			{ code: "READ_ONLY_ACCESSOR" },
@@ -433,6 +434,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @returns A new builder with the validator added
 	 */
 	addValidator(validator: StoredValidator<T>): this {
+		assertValidator(validator, "addValidator");
 		return forkBuilder<this, ClassBuilderState<T>>(this, {
 			validators: [...classState<T>(this).validators, validator],
 		});
@@ -452,6 +454,7 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @throws {CeriosBuilderError} From the build method, if the validator does not return `true`
 	 */
 	addInstanceValidator(validator: (instance: T) => boolean | string): this {
+		assertValidator(validator, "addInstanceValidator");
 		// Kept in the same list as the `addValidator()` validators, behind a wrapper that is
 		// marked as running on the instance. The wrapper is new on every call, so the caller's
 		// own function is never marked and can still be passed to `addValidator()` as well.
@@ -630,7 +633,7 @@ export function initialClassState<T extends object>(
 	construct: ClassConstructFunction<T> | undefined,
 ): ClassBuilderState<T> {
 	if (construct === undefined) {
-		for (const key of Object.keys(data)) {
+		for (const key of ownEnumerableKeys(data)) {
 			assertNotGetterOnly(classConstructor, key);
 		}
 	}

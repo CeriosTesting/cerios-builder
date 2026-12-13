@@ -1,6 +1,7 @@
 import {
 	BuildableThis,
 	assertSafeKey,
+	assertValidator,
 	deepClone,
 	deepCloneState,
 	deepHarden,
@@ -298,6 +299,7 @@ export abstract class CeriosBuilder<T extends object> {
 	 * @returns A new builder with the validator added
 	 */
 	addValidator(validator: StoredValidator<T>): this {
+		assertValidator(validator, "addValidator");
 		return forkBuilder<this, BuilderState<T>>(this, { validators: [...objectState<T>(this).validators, validator] });
 	}
 
