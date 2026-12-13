@@ -43,9 +43,8 @@ export type TargetOfMarker<B extends BuilderTargetMarker<object>> = B["~target"]
 export type SettableOfMarker<B extends BuilderTargetMarker<object>> = B["~settable"] & {};
 
 /**
- * Helper to extract only data properties (exclude methods) from a class type.
- * This allows compile-time validation to work properly with classes.
- * @internal
+ * A class type with its methods left out: the data properties the class builders collect,
+ * check and build from. Getters stay, since TypeScript cannot tell them apart from fields.
  */
 export type DataPropertiesOnly<T> = {
 	[K in keyof T as T[K] extends (...args: never[]) => unknown ? never : K]: T[K];

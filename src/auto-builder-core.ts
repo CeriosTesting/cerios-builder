@@ -529,7 +529,7 @@ const HARDENABLE_PROTOTYPES = new WeakMap<object, ReadonlyArray<object>>();
  *   freeze the caller's own object, and with it every other object built from the same value.
  * - A built-in that cannot be copied, wherever it came from - a class may create its own
  *   `AbortController`. These keep their state in own properties on some runtimes, so a frozen
- *   one stops working (`controller.abort()` throws).
+ *   one stops working (`controller.abort()` throws when its `AbortSignal` is frozen).
  * - A builder (a forgotten `.build()`, kept by the copy as it is). Freezing it would freeze a
  *   builder the caller still holds.
  *

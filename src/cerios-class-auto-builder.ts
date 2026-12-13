@@ -161,7 +161,8 @@ export type ClassAutoBuilderConstructor<T extends object> = (abstract new (
  * - Setter values are `NonNullable`, so a derived class may strengthen an optional base
  *   property to required. A shared method that sets such a strengthened property brands
  *   it as the *base* class's optional flavor, which does not count toward the derived
- *   build gate - set strengthened properties through the derived builder's own setter.
+ *   build gate. Annotate the shared method with `BuilderWith<this, "key">`, which brands the
+ *   derived class's property, or set it through the derived builder's own setter.
  * - Of the build/state API only the members every derived builder can satisfy are visible:
  *   `buildPartial`, `buildUnsafe`, `buildWithoutCompileTimeValidation`, and `clone`,
  *   `addValidator`, `addInstanceValidator`, `removeRequiredProperty`, `clearOptionalProperties`,
@@ -225,8 +226,9 @@ export interface ClassAutoBuilderOptions<T extends object> {
 	 *
 	 * It receives a copy of the values set so far and must return an instance of the class.
 	 * Nothing is assigned to the instance afterwards, so a value `construct` does not pass on is
-	 * not on the built instance. It runs in every build method, after the runtime checks of the
-	 * validating ones and before the instance validators.
+	 * not on the built instance. It runs in every build method except `buildPartial()`: after the
+	 * runtime checks of the validating ones and before the instance validators, or first when a
+	 * runtime required field is not set on the builder, so the check can count what it supplies.
 	 *
 	 * A `readonly` field or a getter has no setter: pass its value in the seed data
 	 * (`new PointBuilder({ x: 3, y: 4 })`). With `construct` the seed data may hold a getter's

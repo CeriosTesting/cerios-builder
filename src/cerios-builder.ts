@@ -36,9 +36,11 @@ import {
 declare const __brand: unique symbol;
 
 /**
- * Internal brand for builder type-state tracking.
- * Prefer `BuilderWith` in public APIs.
- * @internal
+ * The brand that records, at the type level, which properties a builder has set: a builder
+ * with `InternalBuilderBrand<Pick<User, "id">>` has `id` set. It exists only in types.
+ *
+ * Prefer `BuilderWith` for return types; name the brand itself only when you need to
+ * intersect it yourself.
  */
 export type InternalBuilderBrand<T> = { [__brand]: T };
 

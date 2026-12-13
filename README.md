@@ -143,7 +143,7 @@ const point = new PointBuilder({ x: 3, y: 4 }).label("origin offset").build();
 
 - `construct` receives a copy of the values set so far (`Partial<DataPropertiesOnly<Point>>`) and must return an instance of the class. Anything else throws a `CeriosBuilderError` with code `INVALID_OPTIONS` when building.
 - **Nothing is assigned afterwards.** None of the rules above apply: a value `construct` does not pass on is not on the built instance. That is what makes it predictable, and what makes it the way out of the limitations above (a default parameter, a field initializer that changes every time).
-- It runs in every build method, after the required-field check and the validators of the validating ones, and before the [instance validators](#validating-the-built-instance-addinstancevalidator). A runtime required field counts a value `construct` supplies, as it does a field initializer's.
+- It runs in every build method except `buildPartial()`. In the validating ones it runs after the required-field check and the validators, and before the [instance validators](#validating-the-built-instance-addinstancevalidator). When a runtime required field is not set on the builder, `construct` runs first instead, so that the check can count a value it supplies, as it does a field initializer's.
 - With `construct`, the class may have any constructor: abstract, where `construct` returns an instance of a subclass, or `private` / `protected`, where it calls the class's own factory (`Token.of(data.value)`). Without it, a class whose constructor does not accept `(data?: Partial<T>)` is a compile error.
 - A `readonly` field or a getter has no setter. Pass its value in the seed data (`new PointBuilder({ x: 3, y: 4 })`); `construct` receives it with the rest. A getter's value is accepted there only with `construct`, because without it the value would be assigned to the instance.
 - `CeriosClassAutoBuilder(Point, { construct })` returns the same base class for the same class and the same function. Declare the function once, or pass the options once in the `extends` clause as above; an arrow function written inline in two places makes two different base classes, which only matters if you compare them or use `instanceof` across them.
@@ -307,7 +307,7 @@ class CreatePostRequestBuilder extends BasePostRequestBuilder(CeriosAutoBuilder<
 }
 ```
 
-Inside the function, `this` exposes a setter for every property of the base type plus the brand-free part of the build/state API: `buildPartial()`, `buildUnsafe()`, `buildWithoutCompileTimeValidation()`, `clone()`, `addValidator()` (and `addInstanceValidator()` on a class builder), `removeRequiredProperty()`, `clearOptionalProperties()`, and `setProperty()` — so shared methods can fork, validate, remove, and build, and set a base property that has no generated setter (a symbol key, or a name like `build` whose setter is `buildProp`). `setProperty()` brands the build gate like the setter for that key; on a class builder it takes the writable data properties. (The compile-gated variants like `build()` need the derived builder's brand and stay derived-only. `removeOptionalProperty()` stays derived-only too: a derived type may make an optional base property required, and its builder then no longer accepts that key there.) Each derived builder keeps its own full API: all setters, per-builder required fields, and the static `from()`. Setter calls in shared methods brand the build gate like any other setter, so `create().addTag("x")` counts toward compile-time validation — and if your lint requires explicit return types, `BuilderWith<this, "tags">` works on shared methods as in [Custom Methods](#-custom-methods). This is the one place to leave the builder class off: inside a base-builder function there is no concrete builder class to name, so the keys don't autocomplete here. The `BuilderExtension<TBuilder, TShared>` return type is what keeps the derived setters and statics visible on the result — don't leave it off.
+Inside the function, `this` exposes a setter for every property of the base type plus the brand-free part of the build/state API: `buildPartial()`, `buildUnsafe()`, `buildWithoutCompileTimeValidation()`, `clone()`, `addValidator()` (and `addInstanceValidator()` on a class builder), `removeRequiredProperty()`, `clearOptionalProperties()`, and `setProperty()` — so shared methods can fork, validate, remove, and build, and set a base property that has no generated setter (a symbol key, or a name like `build` whose setter is `buildProp`). `setProperty()` brands the build gate like the setter for that key; on a class builder it takes the writable data properties. (The compile-gated variants like `build()` need the derived builder's brand and stay derived-only. `removeOptionalProperty()` stays derived-only too: a derived type may make an optional base property required, and its builder then no longer accepts that key there.) Each derived builder keeps its own full API: all setters, per-builder required fields, and the static `from()`. Setter calls in shared methods brand the build gate like any other setter, so `create().addTag("x")` counts toward compile-time validation — and if your lint requires explicit return types, `BuilderWith<this, "tags">` works on shared methods as in [Custom Methods](#️-custom-methods). This is the one place to leave the builder class off: inside a base-builder function there is no concrete builder class to name, so the keys don't autocomplete here. The `BuilderExtension<TBuilder, TShared>` return type is what keeps the derived setters and statics visible on the result — don't leave it off.
 
 For class hierarchies the shape is identical; the base class may be abstract, because it is only used as a type:
 
@@ -434,13 +434,13 @@ OrderBuilder.create()
 ```
 
 - It returns the same as any validator: `true`, `false`, or a message.
-- It runs in the same build variants, after the required-field check and the `addValidator()` validators have passed. If one of those fails, the class is not instantiated and the instance validators do not run.
+- It runs in the same build variants, after the required-field check and the `addValidator()` validators have passed. If one of those fails, the instance validators do not run. The class is not instantiated either, unless a runtime required field was not set on the builder: then the class is constructed first, to see whether it supplies the value.
 - It runs before `buildFrozen()`, `buildDeepFrozen()`, `buildSealed()` and `buildDeepSealed()` freeze or seal the result.
 - Class builders only. A plain-object builder has no instance; its `addValidator()` already sees the whole object.
 
 ### Handling errors: `CeriosBuilderError`
 
-Every error the builders throw is a `CeriosBuilderError`. It extends `Error`, and carries the failure as data:
+Every error the builders raise is a `CeriosBuilderError`. It extends `Error`, and carries the failure as data. Two errors are not the builder's own and pass through unchanged: one thrown by the class constructor or `construct` (it becomes the `cause` of the missing-fields error when a required field was not set), and the `TypeError` of a builder method called without its builder (`const { build } = builder; build()`).
 
 ```typescript
 import { CeriosBuilderError } from "@cerios/cerios-builder";
@@ -500,7 +500,7 @@ function buildFromApi(data: Record<string, unknown>): User {
 
 ### Immutable results
 
-Each validating build variant also has frozen and sealed versions:
+`build()` also comes in frozen and sealed versions, with the same compile-time and runtime checks:
 
 | Method              | Modify Top-Level | Modify Nested | Add/Delete Properties | Returns           |
 | ------------------- | ---------------- | ------------- | --------------------- | ----------------- |
@@ -511,7 +511,7 @@ Each validating build variant also has frozen and sealed versions:
 
 Use **deep frozen** for configuration objects and snapshots, **deep sealed** for fixed schemas with mutable values, and the shallow variants when nested objects should stay flexible. All of them validate first and return a fresh copy — the builder itself is never frozen.
 
-The deep variants reach every nested object, including the keys and values of a `Map` and the values of a `Set`. Two things JavaScript itself does not allow to be frozen or sealed: the entries of a `Map` or `Set` (`map.set()` and `set.add()` keep working on a frozen collection), and typed arrays such as `Buffer` or `Uint8Array`, which are left as they are. A value the builder shares instead of copying (see [Seeding, Cloning, and Removing](#-seeding-cloning-and-removing)) is left as it is too: you still hold the same object, and an `AbortController`, for one, stops working when frozen.
+The deep variants reach every nested object, including the keys and values of a `Map` and the values of a `Set`. Two things JavaScript itself does not allow to be frozen or sealed: the entries of a `Map` or `Set` (`map.set()` and `set.add()` keep working on a frozen collection), and typed arrays such as `Buffer` or `Uint8Array`, which are left as they are. A value the builder shares instead of copying (see [Seeding, Cloning, and Removing](#-seeding-cloning-and-removing)) is left as it is too: you still hold the same object, and an `AbortController`, for one, stops working when its `AbortSignal` is frozen.
 
 ## 💬 Understanding Error Messages
 
@@ -823,13 +823,14 @@ The values are for reading only: the object is frozen, and changing it would not
 
 ## ⚠️ Limitations
 
-- Class data properties that are function-typed (e.g. `onChange: (x: number) => void`) are treated like methods and get no setter — there's no reliable way to distinguish them from methods at the type level.
+- A required class data property whose type is a function (`onChange: (x: number) => void`) is treated like a method and gets no setter — there's no reliable way to distinguish it from a method at the type level. An optional or nullable one (`onChange?: (x: number) => void`, `| null`) is not a pure function type and gets a setter.
 - A custom method cannot have the same name as a property; use a distinct name that delegates to the generated setter (see [Method names](#method-names)).
 - Inside a **generic** base builder (e.g. `class Base<T extends Shape> extends ...`), the compile-time gate cannot resolve until `T` is concrete — the same rule as for hand-written builders. To share logic across derived types, use a [base-builder function](#sharing-custom-methods-the-base-builder-function) instead.
 - **`readonly` object properties keep their setters, `readonly` class fields do not.** For a plain object type there is no constructor — the builder _is_ the construction (the same reason an object literal may initialize a `readonly id`), so `CeriosAutoBuilder` generates a working setter and the built object stays `readonly`-typed. A **class** owns its `readonly` fields through its own constructor, so `CeriosClassAutoBuilder` generates no setter for them and the build gate doesn't demand them — seed them with `new Builder({ id: "1" })` or `Builder.from(instance)` instead, or enforce a genuinely required one with runtime `requiredFields`.
 - **Getter-only class accessors** (`get displayName() { ... }`) are computed by the class. Because a getter without a setter is `readonly` at the type level, no setter is generated — the misuse is a **compile error**. A runtime guard also throws a clear `CeriosBuilderError` naming the accessor, for untyped access (types are erased at runtime, so the proxy cannot see `readonly`) and for seed data. A builder with [`construct`](#making-the-instance-yourself-construct) accepts a getter's value in the seed data, since nothing is assigned to its instance. Accessors with both a getter and a setter are writable and get a setter as normal.
 - **Symbol-keyed properties get no setter.** The builder forwards every symbol to itself, so that `Symbol.iterator`, `Symbol.toPrimitive` and the like keep working, and cannot tell those apart from a symbol that is a property of your type. Their values are carried through wherever the builder copies data — nested values passed to a setter, seed data, `from()`, `clone()` and every build — and `setProperty(key, value)` sets a top-level one, counting toward the compile-time check like a setter.
 - **Builder subclass fields are carried by reference** across the copy-on-write forks every setter creates: a `Map` or array field on your builder class is shared between all forks and clones. Only the target data is deep-cloned — keep per-fork state in the target data, not in builder fields.
+- **A `#private` field or an arrow-function field on a builder subclass breaks after the first setter.** Each setter returns a fork, which is a different object: reading a `#private` field on it throws a `TypeError` (`Cannot read private member`), and an arrow-function field (`snapshot = () => this.buildPartial()`) still sees the builder it was created on. Use ordinary fields and methods.
 - **Two type-only members, `~target` and `~settable`, show up at the end of a builder's completion list.** They record the type being built and the properties a setter can set, for `BuilderWith` and the other helper types, and do not exist at run time. Their keys are strings rather than symbols so that `declaration: true` (project references, a published library) can write any builder type into a declaration file, including the [base-builder function](#sharing-custom-methods-the-base-builder-function) pattern.
 - **`Prop`-suffixed setters** (for properties named after a builder member, like `buildProp`) are not linked to the property declaration, so Ctrl+Click on them does not open the property. All other setters are linked.
 - **A property literally named `<builder member>Prop`** (`buildProp`, `cloneProp`, `thenProp`, …) gets no setter. That name is taken by the `Prop`-suffixed setter of the property `build`, `clone` or `then`, and generating both would be ambiguous. Set it with `setProperty("buildProp", value)`, which counts toward the compile-time check like a setter.
@@ -847,7 +848,7 @@ The values are for reading only: the object is frozen, and changing it would not
 The compiler reports these:
 
 - `CeriosBuilder` and `CeriosClassBuilder`, the hand-written builder base classes, are no longer exported. Extend `CeriosAutoBuilder<T>()` or `CeriosClassAutoBuilder(Class)` instead.
-- The helper types that only served the hand-written builders (`BuilderStep`, `BuilderPreset`, `BuilderComposer`, `BuildGate`, `RequiredFieldsTemplate`, `CeriosBrand`, `BuilderType`, their `Class` variants and `InternalBuilderStep`) are removed.
+- The helper types that only served the hand-written builders (`BuilderStep`, `BuilderPreset`, `BuilderComposer`, `BuildGate`, `RequiredFieldsTemplate`, `CeriosBrand`, `BuilderType`, their `Class` variants, `InternalBuilderStep` and `InternalClassBuilderStep`) are removed.
 - TypeScript 5.4 or later is required.
 - A class builder's `addValidator()` validator is typed `Partial<DataPropertiesOnly<Person>>`, without the class's methods, which it never received.
 - A property named like one of the builder's 1.x internal members (`snapshot`, `instantiate`, `_actual`, ...) gets a setter under its own name instead of `<name>Prop`. A property named `asymmetricMatch` or `addInstanceValidator` now gets `<name>Prop`.
@@ -918,6 +919,8 @@ To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAut
 - `WritableDataProperties<T>` — the data properties of a class that a setter can set: no methods, getters or `readonly` fields. The keys class builders accept in `BuilderWith`, `BuilderWithout` and the removal methods, and what `build()` checks.
 - `ClassConstructor<T>` — the constructor signature `CeriosClassAutoBuilder(Class)` accepts for a target class without the `construct` option.
 - `ClassAutoBuilderOptions<T>` / `ClassConstructFunction<T>` — the options of `CeriosClassAutoBuilder` and the type of its `construct` function, `(data: Partial<DataPropertiesOnly<T>>) => T`.
+- `InternalBuilderBrand<T>` — the brand behind `BuilderWith`: a builder with `InternalBuilderBrand<Pick<User, "id">>` has `id` set. Use `BuilderWith` for return types; name the brand only to intersect it yourself.
+- `CeriosBuilderErrorCode` / `CeriosBuilderErrorOptions` — the type of `CeriosBuilderError`'s `code`, and of the optional fourth constructor argument `{ code, cause }`.
 - `BuilderWithProperty<B, T, K>` — the type every generated setter returns, on both auto builders: builder `B` with property `K` set. It shows up in hovers and in the build error; don't write it yourself, use `BuilderWith`.
 - `RequiredFieldsRecord<T, Settable>`, `Path<T>`, `ClassPath<T>`, `DeepReadonly<T>`, `OptionalKeys<T>`, `RequiredKeys<T>`, `WritableKeys<T>`.
 

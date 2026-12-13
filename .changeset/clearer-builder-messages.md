@@ -1,8 +1,8 @@
 ---
-"@cerios/cerios-builder": minor
+"@cerios/cerios-builder": major
 ---
 
-Clearer messages in the editor and at run time. Nothing that compiled before stops compiling, and every existing error message still starts with the same text.
+Clearer messages in the editor and at run time. Every existing error message still starts with the same text. **Breaking:** the setter return type `InternalBuilderStep` is removed; see below.
 
 - **`build()` inside your own builder method now names the required properties.** Calling `this.build()` in a builder method used to show a truncated error (`MissingRequiredProperties<RemovedKeysOf<this> | ... | ... | ...>`). It now reads:
 

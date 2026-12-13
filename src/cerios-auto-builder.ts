@@ -127,8 +127,9 @@ export type AutoBuilderConstructor<T extends object> = (abstract new (
  * - Setter values are `NonNullable`, so a derived type may strengthen an optional base
  *   property to required (the same convention a hand-written base builder uses). A shared
  *   method that sets such a strengthened property brands it as the *base* type's optional
- *   flavor, which does not count toward the derived build gate - set strengthened
- *   properties through the derived builder's own setter instead.
+ *   flavor, which does not count toward the derived build gate. Annotate the shared method
+ *   with `BuilderWith<this, "key">`, which brands the derived type's property, or set
+ *   strengthened properties through the derived builder's own setter.
  * - Of the build/state API only the members every derived builder can satisfy are visible:
  *   `buildPartial`, `buildUnsafe`, `buildWithoutCompileTimeValidation`, and `clone`,
  *   `addValidator`, `removeRequiredProperty`, `clearOptionalProperties`, `setProperty` (in the same
