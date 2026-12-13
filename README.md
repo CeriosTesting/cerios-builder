@@ -336,7 +336,7 @@ const user = UserBuilder.create()
 
 #### Validating the built instance: `addInstanceValidator()`
 
-On a class builder, an `addValidator()` validator runs before the class is instantiated. It receives the values collected so far, so it cannot call a method, read a getter, or see anything the constructor derives. `addInstanceValidator()` adds a validator that runs afterwards, on the instance the build method is about to return:
+On a class builder, an `addValidator()` validator runs before the class is instantiated. It receives the values collected so far, so it cannot call a method, read a getter, or see anything the constructor derives. Its parameter is typed accordingly, as `Partial<DataPropertiesOnly<Order>>`: the data properties, without the methods. `addInstanceValidator()` adds a validator that runs afterwards, on the instance the build method is about to return:
 
 ```typescript
 class Order {
@@ -754,7 +754,7 @@ test("free products skip payment", () => {
 - **`Prop`-suffixed setters** (for properties named after a builder member, like `buildProp`) are not linked to the property declaration, so Ctrl+Click on them does not open the property. All other setters are linked.
 - **A property literally named `<builder member>Prop`** (`buildProp`, `cloneProp`, `thenProp`, …) gets no setter. That name is taken by the `Prop`-suffixed setter of the property `build`, `clone` or `then`, and generating both would be ambiguous. If such a property is required, `build()` still asks for it — set it through `new Builder({ buildProp: value })` or `Builder.from(instance)`.
 - **A union type as the target only gets setters for the keys every member has.** For `type Shape = { kind: "circle"; radius: number } | { kind: "square"; side: number }`, the builder has a `kind` setter and nothing else, and `build()` cannot pass the compile-time check (its error mentions a `this` of type `never`). Write one builder per member — `CeriosAutoBuilder<Circle>()` and `CeriosAutoBuilder<Square>()` — and let each `build()` return its own member of the union.
-- **Validators on a class builder receive the collected values, not an instance.** They run before the class is instantiated, so `person instanceof Person` is `false` and methods and getters are not there, even though the parameter type (`Partial<Person>`) lists them. Use [`addInstanceValidator()`](#validating-the-built-instance-addinstancevalidator) for a check that needs the instance.
+- **Validators on a class builder receive the collected values, not an instance.** They run before the class is instantiated, so `person instanceof Person` is `false`, and getters and anything the constructor derives are not there. The parameter type (`Partial<DataPropertiesOnly<Person>>`) leaves out the methods, but still lists getters, which TypeScript cannot tell apart from fields. Use [`addInstanceValidator()`](#validating-the-built-instance-addinstancevalidator) for a check that needs the instance.
 - **A class field with a default value still has to be set** to pass the compile-time check. `status: string = "open"` and `status!: string` are the same type, so the builder cannot know the class supplies the value. The default is still applied when you skip the setter and call `buildUnsafe()`; the usual answer is a factory that sets it (`static createWithDefaults(): ClassBuilderWith<TicketBuilder, "status">`). A runtime `requiredFields` entry for such a field works the same way: it counts what was set on the builder. The check runs before the class is instantiated, so the field is reported as missing even though the instance would have had the default.
 - **`JSON.stringify(builder)` shows the builder's internals, not the object being built.** `JSON.stringify({ user: UserBuilder.create().id("1") })` gives `{"user":{"_actual":{"id":"1"},"_validators":[]}}`. If a request body looks like that, a `.build()` is missing. Serialise the built object, or `builder.buildPartial()` for what has been set so far.
 - **A class that keeps state in `#private` fields, a closure or a `WeakMap`** cannot be copied field by field, and the builder cannot detect that. Give it a [`builderClone`](#classes-the-builder-cannot-copy-builderclone) method.
@@ -768,6 +768,7 @@ test("free products skip payment", () => {
 - The helper types that only served the hand-written builders (`BuilderStep`, `BuilderPreset`, `BuilderComposer`, `BuildGate`, `RequiredFieldsTemplate`, `CeriosBrand`, `BuilderType`, their `Class` variants, `InternalBuilderStep` and the `PathValue` types) are removed.
 - A validator that throws is reported as a failed validation, in a `CeriosBuilderError` whose `cause` is the thrown error.
 - `clearOptionalProperties()` throws when the builder has no configured `requiredFields`, instead of removing every property.
+- A class builder's `addValidator()` validator is typed `Partial<DataPropertiesOnly<Person>>`, without the class's methods, which it never received.
 
 ## 📚 API Reference
 
@@ -785,11 +786,11 @@ new Builder(data?: Partial<T>, init?: BuilderInit<T, P, Data>)
 
 type BuilderInit<T, P, Data = T> = {
 	requiredFields?: ReadonlyArray<P> | RequiredFieldsRecord<Data>;
-	validators?: Array<(obj: Partial<T>) => boolean | string>;
+	validators?: Array<(obj: Partial<Data>) => boolean | string>;
 };
 ```
 
-To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAutoBuilder<User>()` and `BuilderInit<Person, ClassPath<Person>, DataPropertiesOnly<Person>>` for `CeriosClassAutoBuilder(Person)`. The class form takes data properties only, never methods.
+To name the options yourself, use `BuilderInit<User, Path<User>>` for `CeriosAutoBuilder<User>()` and `BuilderInit<Person, ClassPath<Person>, DataPropertiesOnly<Person>>` for `CeriosClassAutoBuilder(Person)`. The class form takes data properties only, never methods, in both the required fields and the object its validators receive.
 
 ### Instance methods
 

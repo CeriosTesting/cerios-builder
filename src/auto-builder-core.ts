@@ -1014,12 +1014,13 @@ export const autoSetterHandler: ProxyHandler<object> = {
  *
  * @template T - The type being built
  * @template P - The valid required-field path type for this builder
- * @template Data - The shape the required-fields record is checked against: `T` for object
- * builders, `DataPropertiesOnly<T>` for class builders
+ * @template Data - The shape the required-fields record is checked against and validators
+ * receive: `T` for object builders, `DataPropertiesOnly<T>` for class builders, whose
+ * validators run before the class is instantiated and so never see its methods
  */
 export type BuilderInit<T extends object, P, Data extends object = T> = {
 	requiredFields?: ReadonlyArray<P> | RequiredFieldsRecord<Data>;
-	validators?: Array<(obj: Partial<T>) => boolean | string>;
+	validators?: Array<(obj: Partial<Data>) => boolean | string>;
 };
 
 /**
@@ -1356,7 +1357,7 @@ export interface CommonAutoBuilderApi<T extends object, Data extends object, Req
 	 *
 	 * Generic-`Self` shaped for the same reason as {@link clone}.
 	 */
-	addValidator<Self>(this: Self, validator: (obj: Partial<T>) => boolean | string): Self;
+	addValidator<Self>(this: Self, validator: (obj: Partial<Data>) => boolean | string): Self;
 
 	/**
 	 * Sets the runtime-validated required field paths.

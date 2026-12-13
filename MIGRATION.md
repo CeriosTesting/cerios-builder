@@ -29,6 +29,8 @@ Version 2.0 removes everything 1.x deprecated and changes the behaviours below. 
 
    To keep clearing every property, configure an empty list: `super(data, { requiredFields: [] })`.
 
+7. **A class builder's validator is typed without the class's methods.** An `addValidator()` validator, and one in the constructor's `validators` option, runs before the class is instantiated and receives the collected values. Its parameter is now `Partial<DataPropertiesOnly<Person>>` instead of `Partial<Person>`, so a validator that calls a method of the class no longer compiles. It never had the method at runtime: move the check to `addInstanceValidator()`, which receives the instance. A validator written as a function with a `Partial<Person>` parameter still compiles.
+
 ## Migrating from the hand-written builders
 
 The auto builders keep the complete compile-time guarantee — `build()` does not compile until every required property is set — but generate every setter for you. The sections below show the before/after for each feature.

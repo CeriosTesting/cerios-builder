@@ -70,12 +70,12 @@ describe("documented limitations", () => {
 		const person = new PersonBuilder()
 			.name("Alice")
 			.addValidator((candidate) => {
-				seen.push(candidate instanceof Person, typeof candidate.greet);
+				seen.push(candidate instanceof Person, "greet" in candidate);
 				return true;
 			})
 			.build();
 
-		expect(seen).toEqual([false, "undefined"]);
+		expect(seen).toEqual([false, false]);
 		expect(person.greet()).toBe("Hi, Alice");
 	});
 
