@@ -634,8 +634,10 @@ function cloneWithoutWalking(
 	// copied.
 	if (ArrayBuffer.isView(obj)) {
 		const view = cloneView(obj);
+		// Before the fields are copied: one of them may lead back to the view itself.
+		seen.set(obj, view);
 		// A typed array is copied through its own class (`slice`); a DataView is not.
-		return { copy: obj instanceof DataView ? asSubclassOf(view, obj, seen) : view };
+		return { copy: obj instanceof DataView ? asSubclassOf(view, obj, seen) : withFieldsOf(view, obj, seen) };
 	}
 	const prototype = Object.getPrototypeOf(obj) as object | null;
 	if (prototype === null || isOrdinaryPrototype(prototype)) {
@@ -651,9 +653,84 @@ function cloneWithoutWalking(
 	}
 	if (builtIn !== obj) {
 		seen.set(obj, builtIn);
-		asSubclassOf(builtIn, obj, seen);
+		// An ArrayBuffer is copied through its own class (`slice`), like a typed array.
+		if (obj instanceof ArrayBuffer) {
+			withFieldsOf(builtIn, obj, seen);
+		} else {
+			asSubclassOf(builtIn, obj, seen);
+		}
 	}
 	return { copy: builtIn };
+}
+
+/**
+ * The getter behind every typed array's `length`, read from the shared prototype so that a
+ * subclass overriding `length` cannot change how many items the copy skips.
+ * @internal
+ */
+// oxlint-disable-next-line typescript/unbound-method -- only ever invoked through `.call(value)`
+const typedArrayLength = Object.getOwnPropertyDescriptor(
+	Object.getPrototypeOf(Uint8Array.prototype) as object,
+	"length",
+)?.get as (this: ArrayBufferView) => number;
+
+/**
+ * Finishes the copy of a typed array or `ArrayBuffer` that was made through the value's own
+ * class.
+ *
+ * JavaScript copies binary data that way: `slice()` calls the subclass's constructor, so the
+ * copy already has the class, its methods and its `#private` fields, but its field
+ * initializers have just run again. The source's own fields are copied over them, the way
+ * {@link asSubclassOf} gives them to the other built-in subclasses. A property the
+ * constructor made non-configurable is left as the constructor made it.
+ *
+ * A typed array lists every item as an own key. A plain typed array and a `Buffer` have no
+ * fields of their own, so they are returned before their keys are listed: for a million items
+ * that listing takes some fifty times as long as the copy itself.
+ *
+ * @internal
+ */
+function withFieldsOf<C extends object>(copy: C, source: object, seen: WeakMap<object, unknown>): C {
+	const prototype = Object.getPrototypeOf(source) as object | null;
+	if (Object.getPrototypeOf(copy) !== prototype) {
+		// A class whose `Symbol.species` hands the copy to another class.
+		return asSubclassOf(copy, source, seen);
+	}
+	const isView = ArrayBuffer.isView(source);
+	if (isView && prototype !== null && isPlainTypedArrayPrototype(prototype)) {
+		return copy;
+	}
+	const keys = ownEnumerableKeys(source);
+	// The items come first, in order, and are already in the copy.
+	const firstField = isView ? typedArrayLength.call(source) : 0;
+	for (let index = firstField; index < keys.length; index++) {
+		const key = keys[index];
+		const existing = Object.getOwnPropertyDescriptor(copy, key);
+		if (existing !== undefined && existing.configurable !== true) {
+			continue;
+		}
+		Object.defineProperty(copy, key, {
+			value: deepClone((source as Record<PropertyKey, unknown>)[key], seen),
+			writable: true,
+			enumerable: true,
+			configurable: true,
+		});
+	}
+	return copy;
+}
+
+/**
+ * Whether the prototype is that of a typed array JavaScript itself defines (`Uint8Array`,
+ * `Float64Array`, ... from any realm, each of which carries its own `BYTES_PER_ELEMENT`) or
+ * of `Buffer`, rather than of a class that extends one.
+ * @internal
+ */
+function isPlainTypedArrayPrototype(prototype: object): boolean {
+	if (Object.prototype.hasOwnProperty.call(prototype, "BYTES_PER_ELEMENT")) {
+		return true;
+	}
+	const buffer = (globalThis as Record<string, unknown>)["Buffer"];
+	return typeof buffer === "function" && prototype === (buffer as { prototype: unknown }).prototype;
 }
 
 /**

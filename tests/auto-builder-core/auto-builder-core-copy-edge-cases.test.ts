@@ -469,7 +469,7 @@ describe("buildDeepFrozen() and a value under a non-enumerable symbol", () => {
 describe("a class that extends a typed array or ArrayBuffer", () => {
 	class Holder extends CeriosAutoBuilder<{ bytes: Uint8Array; buffer: ArrayBuffer }>() {}
 
-	it("keeps its class, and its fields get their initial values again", () => {
+	it("keeps its class and its fields", () => {
 		class Tagged extends Uint8Array {
 			tag = "default";
 		}
@@ -485,9 +485,133 @@ describe("a class that extends a typed array or ArrayBuffer", () => {
 
 		expect(built.bytes).toBeInstanceOf(Tagged);
 		expect([...built.bytes]).toEqual([1, 2]);
-		expect((built.bytes as Tagged).tag).toBe("default");
+		expect((built.bytes as Tagged).tag).toBe("changed");
 		expect(built.buffer).toBeInstanceOf(TaggedBuffer);
-		expect((built.buffer as TaggedBuffer).tag).toBe("default");
+		expect(built.buffer.byteLength).toBe(2);
+		expect((built.buffer as TaggedBuffer).tag).toBe("changed");
+	});
+
+	it("copies a field added after construction, and the objects its fields hold", () => {
+		class Tagged extends Uint8Array {
+			meta = { source: "default" };
+		}
+		const bytes = new Tagged([1]) as Tagged & { extra?: string };
+		bytes.meta.source = "sensor";
+		bytes.extra = "added";
+
+		const built = new Holder().bytes(bytes).buildUnsafe().bytes as Tagged & { extra?: string };
+
+		expect(built.meta).toEqual({ source: "sensor" });
+		expect(built.meta).not.toBe(bytes.meta);
+		expect(built.extra).toBe("added");
+	});
+
+	it("keeps a cycle through one of its fields", () => {
+		class Linked extends Uint8Array {
+			self: unknown = null;
+		}
+		class LinkedBuffer extends ArrayBuffer {
+			self: unknown = null;
+		}
+		const bytes = new Linked([1]);
+		bytes.self = bytes;
+		const buffer = new LinkedBuffer(1);
+		buffer.self = buffer;
+
+		const built = new Holder().bytes(bytes).buffer(buffer).build();
+
+		expect((built.bytes as Linked).self).toBe(built.bytes);
+		expect((built.buffer as LinkedBuffer).self).toBe(built.buffer);
+	});
+
+	it("gives #private fields the values the constructor gives them, so its methods keep working", () => {
+		class Sealed extends Uint8Array {
+			#secret = "fresh";
+			label = "default";
+
+			reveal(): string {
+				return this.#secret;
+			}
+		}
+		const bytes = new Sealed([1]);
+		bytes.label = "changed";
+
+		const built = new Holder().bytes(bytes).buildUnsafe().bytes as Sealed;
+
+		expect(built.reveal()).toBe("fresh");
+		expect(built.label).toBe("changed");
+	});
+
+	it("leaves a property the constructor made non-configurable as the constructor made it", () => {
+		class Fixed extends Uint8Array {
+			constructor(length: number | ArrayLike<number>) {
+				super(length as number);
+				Object.defineProperty(this, "kind", { value: "fixed", enumerable: true });
+			}
+		}
+		const bytes = new Fixed([1, 2]);
+
+		const built = new Holder().bytes(bytes).buildUnsafe().bytes as Fixed & { kind: string };
+
+		expect(built.kind).toBe("fixed");
+		expect([...built]).toEqual([1, 2]);
+	});
+
+	it("keeps its class and fields when its Symbol.species names another class", () => {
+		class Handed extends Uint8Array {
+			static get [Symbol.species](): Uint8ArrayConstructor {
+				return Uint8Array;
+			}
+			tag = "default";
+		}
+		const bytes = new Handed([1, 2]);
+		bytes.tag = "changed";
+
+		const built = new Holder().bytes(bytes).buildUnsafe().bytes as Handed;
+
+		expect(built).toBeInstanceOf(Handed);
+		expect([...built]).toEqual([1, 2]);
+		expect(built.tag).toBe("changed");
+	});
+
+	it("copies every field when the class overrides length", () => {
+		class Padded extends Uint8Array {
+			tag = "default";
+
+			override get length(): number {
+				return 0;
+			}
+		}
+		const bytes = new Padded([1, 2, 3]);
+		bytes.tag = "changed";
+
+		const built = new Holder().bytes(bytes).buildUnsafe().bytes as Padded;
+
+		expect(built.tag).toBe("changed");
+		expect(built.byteLength).toBe(3);
+	});
+
+	it("copies a plain typed array, a Buffer and a plain ArrayBuffer as before", () => {
+		// Through globalThis: this project compiles without Node's types.
+		type NodeBuffer = Uint8Array & { toString(): string };
+		const NodeBuffer = (
+			globalThis as unknown as { Buffer: { from(text: string): NodeBuffer; isBuffer(value: unknown): boolean } }
+		).Buffer;
+		class Binary extends CeriosAutoBuilder<{ bytes: Uint8Array; data: NodeBuffer; buffer: ArrayBuffer }>() {}
+		const buffer = new ArrayBuffer(2);
+		new Uint8Array(buffer).set([5, 6]);
+
+		const built = new Binary()
+			.bytes(new Uint8Array([1, 2]))
+			.data(NodeBuffer.from("hi"))
+			.buffer(buffer)
+			.build();
+
+		expect(Object.getPrototypeOf(built.bytes)).toBe(Uint8Array.prototype);
+		expect(NodeBuffer.isBuffer(built.data)).toBe(true);
+		expect(built.data.toString()).toBe("hi");
+		expect(Object.getPrototypeOf(built.buffer)).toBe(ArrayBuffer.prototype);
+		expect([...new Uint8Array(built.buffer)]).toEqual([5, 6]);
 	});
 });
 
@@ -510,5 +634,20 @@ describe("a class that extends DataView", () => {
 		expect(built.getUint8(0)).toBe(7);
 		expect(built.tag).toBe("changed");
 		expect(built.buffer).not.toBe(view.buffer);
+	});
+
+	it("keeps a cycle through one of its fields", () => {
+		const PlainView = DataView as unknown as new (buffer: ArrayBuffer) => DataView;
+		class LinkedView extends PlainView {
+			owner: unknown = null;
+		}
+		class Holder extends CeriosAutoBuilder<{ view: DataView }>() {}
+		const view = new LinkedView(new ArrayBuffer(2));
+		view.owner = view;
+
+		const built = new Holder().view(view).build().view as LinkedView;
+
+		expect(built).toBeInstanceOf(LinkedView);
+		expect(built.owner).toBe(built);
 	});
 });
