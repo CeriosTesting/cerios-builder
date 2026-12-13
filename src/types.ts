@@ -319,13 +319,14 @@ export type RequiredFieldsRecord<T, Settable = T> = {
 
 /**
  * The two halves of {@link RequiredFieldsRecord}: required keys that must be listed, and
- * required keys whose type allows `null`, which may be.
+ * required keys whose type allows `null`, which may be. An entry that may be left out may also
+ * be `undefined`, which counts as leaving it out, also under `exactOptionalPropertyTypes`.
  * @internal
  */
 type RequiredFieldsShape<T, Settable> = {
 	[K in RequiredKeys<T> as MustBeListed<T, Settable, K> extends true ? K : never]: true;
 } & {
-	[K in RequiredKeys<T> as MustBeListed<T, Settable, K> extends true ? never : K]?: true;
+	[K in RequiredKeys<T> as MustBeListed<T, Settable, K> extends true ? never : K]?: true | undefined;
 };
 
 /**
