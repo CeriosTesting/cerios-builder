@@ -22,6 +22,7 @@ import type {
 	MaxPathDepth,
 	OptionalKeys,
 	PathLeaf,
+	PathStep,
 	RemovedRequiredProperties,
 	RequiredFieldsRecord,
 	RequiredKeys,
@@ -308,8 +309,8 @@ export type WritableDataProperties<T> = Pick<DataPropertiesOnly<T>, WritableKeys
  * Only considers data properties (excludes methods).
  * Handles optional properties by unwrapping them with NonNullable.
  *
- * A path stops at a mutable array (a read-only array or tuple is walked into, so
- * `"lines.0.sku"` works), at a built-in value ({@link PathLeaf}), at a type that is already
+ * A path stops at a mutable array (a read-only array or tuple is walked into by its elements,
+ * see {@link PathStep}, so `"lines.0"` and `"lines.0.sku"` work), at a built-in value ({@link PathLeaf}), at a type that is already
  * on the path (a self-reference such as `parent?: TreeNode`), and at {@link MaxPathDepth}
  * levels. Without the last two, a self-referencing class recursed without end and the builder
  * class failed to compile with TS2589.
@@ -333,17 +334,18 @@ type PathImpl<
 					:
 							| K
 							| `${K}.${PathImpl<
-									NonNullable<DataPropertiesOnly<T>[K]>,
+									PathStep<NonNullable<DataPropertiesOnly<T>[K]>>,
 									[...Seen, NonNullable<DataPropertiesOnly<T>[K]>]
 							  > &
-									string}`
+									(string | number)}`
 		: K
 	: never;
 
 /**
  * Type representing valid dot-notation paths through class data properties.
  *
- * A path does not continue into an array, into a built-in value such as `Date`, `Map` or `Set`,
+ * A path continues into a read-only array or tuple by its elements (`"lines.0"`, `"lines.0.sku"`),
+ * not its methods. It does not continue into a mutable array, into a built-in value such as `Date`, `Map` or `Set`,
  * or back into a class it already passed through: for `class TreeNode { parent?: TreeNode }`
  * the paths are `"parent"` and the other root keys, not `"parent.parent"`.
  *

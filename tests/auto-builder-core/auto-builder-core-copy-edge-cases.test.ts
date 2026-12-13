@@ -4,6 +4,7 @@ import { builderClone, deepClone } from "../../src/auto-builder-core";
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
 import { Path } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
+import type { ClassPath } from "../../src/cerios-class-builder";
 
 // Cases found by reviewing the copy, freeze and path changes. Each one failed before its fix.
 
@@ -336,6 +337,27 @@ describe("Path for types that only look like a built-in", () => {
 		const config = { retry: { delays: [100, 200] }, hosts: [{ url: "a" }] } as const;
 		expectTypeOf<"retry.delays.0">().toExtend<Path<typeof config>>();
 		expectTypeOf<"hosts.0.url">().toExtend<Path<typeof config>>();
+	});
+
+	it("offers a read-only array's or tuple's elements themselves, and not its methods or length", () => {
+		interface Order {
+			lines: readonly { sku: string }[];
+			pair: readonly [string, number];
+		}
+		class OrderClass {
+			lines!: readonly { sku: string }[];
+			pair!: readonly [string, { code: string }];
+		}
+
+		expectTypeOf<"lines.0" | "lines.12" | "pair.0" | "pair.1">().toExtend<Path<Order>>();
+		expectTypeOf<"lines.map">().not.toExtend<Path<Order>>();
+		expectTypeOf<"lines.length">().not.toExtend<Path<Order>>();
+		expectTypeOf<"pair.includes">().not.toExtend<Path<Order>>();
+		expectTypeOf<"pair.2">().not.toExtend<Path<Order>>();
+
+		expectTypeOf<"lines.0" | "lines.0.sku" | "pair.1" | "pair.1.code">().toExtend<ClassPath<OrderClass>>();
+		expectTypeOf<"lines.length">().not.toExtend<ClassPath<OrderClass>>();
+		expectTypeOf<"pair.length">().not.toExtend<ClassPath<OrderClass>>();
 	});
 
 	it("checks a path into a read-only array element at runtime", () => {

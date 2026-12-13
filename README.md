@@ -825,7 +825,7 @@ The compiler reports these:
 - TypeScript 5.4 or later is required.
 - A class builder's `addValidator()` validator is typed `Partial<DataPropertiesOnly<Person>>`, without the class's methods, which it never received.
 - A property named like one of the builder's 1.x internal members (`snapshot`, `instantiate`, `_actual`, ...) gets a setter under its own name instead of `<name>Prop`. A property named `asymmetricMatch` or `addInstanceValidator` now gets `<name>Prop`.
-- Required-field paths stop at built-in values, at a type they already passed through, and at 12 levels: `"createdAt.getTime"` no longer compiles.
+- Required-field paths stop at built-in values, at a type they already passed through, and at 12 levels: `"createdAt.getTime"` no longer compiles. A path into a read-only array names its elements (`"lines.0"`), not its methods (`"lines.map"`).
 - The `Class` variants of the helper types are removed: use `BuilderWith`, `BuilderComposerFromFactory` and `InternalBuilderBrand` instead of `ClassBuilderWith`, `ClassBuilderComposerFromFactory` and `InternalClassBrand`. They work on class builders, with the same type arguments.
 
 These only show when the code runs:

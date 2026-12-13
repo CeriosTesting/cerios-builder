@@ -18,6 +18,7 @@ import {
 	MaxPathDepth,
 	OptionalKeys,
 	PathLeaf,
+	PathStep,
 	RemovedRequiredProperties,
 	RequiredFieldsRecord,
 	RequiredKeys,
@@ -230,7 +231,7 @@ export type BuilderComposerFromFactory<F extends (...args: never[]) => unknown> 
  * Handles optional properties by unwrapping them with NonNullable
  *
  * A path stops at a mutable array (a read-only array or tuple is walked into, so
- * `"lines.0.sku"` works), at a built-in value ({@link PathLeaf}), at a type that is already
+ * `"lines.0"` and `"lines.0.sku"` work, see {@link PathStep}), at a built-in value ({@link PathLeaf}), at a type that is already
  * on the path (a self-reference such as `parent?: Category`), and at {@link MaxPathDepth}
  * levels. Without the last two, a self-referencing type recursed without end and the builder
  * class failed to compile with TS2589.
@@ -246,7 +247,7 @@ type PathImpl<T, Seen extends unknown[] = [T], K extends keyof T = keyof T> = K 
 				? K
 				: IsTypeInList<NonNullable<T[K]>, Seen> extends true
 					? K
-					: K | `${K}.${PathImpl<NonNullable<T[K]>, [...Seen, NonNullable<T[K]>]> & string}`
+					: K | `${K}.${PathImpl<PathStep<NonNullable<T[K]>>, [...Seen, NonNullable<T[K]>]> & (string | number)}`
 		: K
 	: never;
 
@@ -254,7 +255,8 @@ type PathImpl<T, Seen extends unknown[] = [T], K extends keyof T = keyof T> = K 
  * The valid dot-notation paths through T: every root key, and every nested key reachable
  * through object-typed properties (`"address"`, `"address.city"`).
  *
- * A path does not continue into an array, into a built-in value such as `Date`, `Map` or `Set`,
+ * A path continues into a read-only array or tuple by its elements (`"lines.0"`, `"lines.0.sku"`),
+ * not its methods. It does not continue into a mutable array, into a built-in value such as `Date`, `Map` or `Set`,
  * or back into a type it already passed through: for `interface Category { parent?: Category }`
  * the paths are `"parent"` and the other root keys, not `"parent.parent"`.
  *

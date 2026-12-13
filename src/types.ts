@@ -215,6 +215,24 @@ export type PathLeaf =
 	| ((...args: never[]) => unknown);
 
 /**
+ * What a required-field path walks into from a value: a read-only array or tuple by its
+ * elements only (`"lines.0"`, `"lines.0.sku"`, `"pair.1"`), any other object as it is. Walked
+ * into as an object, a read-only array offered its methods and `length` (`"lines.map"`), which
+ * are never fields of the object being built.
+ * @internal
+ */
+export type PathStep<V> = V extends ReadonlyArray<unknown> ? ElementsOf<V> : V;
+
+/**
+ * The elements of a read-only array or tuple as an object: an index signature for an array,
+ * one key per position for a tuple.
+ * @internal
+ */
+type ElementsOf<A extends ReadonlyArray<unknown>> = number extends A["length"]
+	? { readonly [index: number]: A[number] }
+	: { readonly [I in keyof A as I extends `${number}` ? I : never]: A[I] };
+
+/**
  * Every typed array, described by what they have in common rather than by name. The newer
  * ones (`BigInt64Array`, `Float16Array`) do not exist in every `lib` a consumer compiles
  * with, so they cannot be named here. `ArrayBufferView` alone is too little, because
