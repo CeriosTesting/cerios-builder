@@ -1,4 +1,5 @@
 import { autoSetterHandler, createBuilderCopy } from "./auto-builder-core";
+import { VISIBLE_VALUES, recordBuilder, recordedStateOf } from "./builder-registry";
 
 /**
  * A validator as the builders store it: receives the collected values, returns `true` when
@@ -8,12 +9,12 @@ import { autoSetterHandler, createBuilderCopy } from "./auto-builder-core";
 export type StoredValidator<T> = (obj: Partial<T>) => boolean | string;
 
 /**
- * What an object builder holds. Kept outside the builder, in {@link BUILDER_STATES}, so that no
+ * What an object builder holds. Kept outside the builder, in `builder-registry.ts`, so that no
  * internal name exists on a builder at runtime and every name stays free for a setter.
  * @internal
  */
 export interface BuilderState<T extends object> {
-	/** The values set so far. Never handed out: every read copies it. */
+	/** The values set so far. Frozen at the top level and never handed out: every read copies it. */
 	readonly data: Partial<T>;
 	/** The runtime required fields; `undefined` until configured, which differs from an empty list. */
 	readonly requiredFields: ReadonlySet<string> | undefined;
@@ -21,8 +22,8 @@ export interface BuilderState<T extends object> {
 	readonly validators: ReadonlyArray<StoredValidator<T>>;
 }
 
-/**
- * Each builder's state, keyed by the builder.
+/*
+ * Each builder's state is recorded in `builder-registry.ts`, keyed by the builder.
  *
  * The state cannot live on the builder itself. Ordinary fields and methods are found by the
  * setter proxy's `prop in target` check, so their names had to be reserved, and a property of
@@ -32,21 +33,27 @@ export interface BuilderState<T extends object> {
  *
  * Only the proxy is registered: it is the builder callers hold, and every method, getter and
  * subclass field initializer runs with it as `this` (the runtime constructors return it).
- * @internal
  */
-const BUILDER_STATES = new WeakMap<object, object>();
 
 /**
  * Wraps a freshly made builder object in the setter proxy and records its state.
+ *
+ * The values set so far are also shown on the builder, under the symbol key
+ * {@link VISIBLE_VALUES}. With no own enumerable property, every two builders of a class were
+ * deep-equal to Vitest, Jest and `node:assert`, and `console.log(builder)` printed `{}`. The
+ * object shown is the state's own, frozen at the top level so that a write through it fails
+ * instead of changing the builder. Nothing writes into a builder's values in place: every
+ * change makes a new object, so the freeze costs nothing.
  *
  * @param target - The builder object: a newly constructed one, or a copy for copy-on-write
  * @param state - Its state
  * @returns The proxy, which is the builder callers see
  * @internal
  */
-export function registerBuilder<B extends object, S extends object>(target: B, state: S): B {
+export function registerBuilder<B extends object, S extends { readonly data: object }>(target: B, state: S): B {
+	Object.defineProperty(target, VISIBLE_VALUES, { value: Object.freeze(state.data), enumerable: true });
 	const proxy = new Proxy(target, autoSetterHandler) as B;
-	BUILDER_STATES.set(proxy, state);
+	recordBuilder(proxy, state);
 	return proxy;
 }
 
@@ -58,7 +65,7 @@ export function registerBuilder<B extends object, S extends object>(target: B, s
  * @internal
  */
 export function stateOf<S extends object>(builder: unknown): S {
-	const state = typeof builder === "object" && builder !== null ? BUILDER_STATES.get(builder) : undefined;
+	const state = recordedStateOf(builder);
 	if (state === undefined) {
 		throw new TypeError(
 			"A builder method was called on something that is not a builder. Call it on the builder: builder.build(), not a detached build().",
@@ -77,6 +84,6 @@ export function stateOf<S extends object>(builder: unknown): S {
  * @returns The new builder
  * @internal
  */
-export function forkBuilder<B extends object, S extends object>(builder: B, changes: Partial<S>): B {
+export function forkBuilder<B extends object, S extends { readonly data: object }>(builder: B, changes: Partial<S>): B {
 	return registerBuilder(createBuilderCopy(builder), { ...stateOf<S>(builder), ...changes });
 }

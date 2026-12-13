@@ -784,6 +784,16 @@ test("free products skip payment", () => {
 });
 ```
 
+### A forgotten `.build()`
+
+A builder shows the values set so far under a symbol-keyed property, so test frameworks and `console.log` see them. A builder where a built value belongs fails loudly instead of passing by accident:
+
+- `toEqual`, `toStrictEqual` and `assert.deepStrictEqual` tell builders apart by their values, and a builder never equals a plain object. `toMatchObject` and `toContainEqual` with a builder in the expected value match only an equal builder.
+- A builder passed to a setter, or among the seed data, stays that builder in what is built, values and all. `JSON.stringify` of the built object then throws `BUILDER_SERIALIZED`, and `buildDeepFrozen()` leaves the builder unfrozen.
+- `console.log(builder)` prints `ProductBuilder { Symbol(values set so far): { name: 'Widget', price: 9.99 } }`.
+
+The values are for reading only: the object is frozen, and changing it would not change the builder.
+
 ## ⚠️ Limitations
 
 - Class data properties that are function-typed (e.g. `onChange: (x: number) => void`) are treated like methods and get no setter — there's no reliable way to distinguish them from methods at the type level.
@@ -799,6 +809,7 @@ test("free products skip payment", () => {
 - **Validators on a class builder receive the collected values, not an instance.** They run before the class is instantiated, so `person instanceof Person` is `false`, and getters and anything the constructor derives are not there. The parameter type (`Partial<DataPropertiesOnly<Person>>`) leaves out the methods, but still lists getters, which TypeScript cannot tell apart from fields. Use [`addInstanceValidator()`](#validating-the-built-instance-addinstancevalidator) for a check that needs the instance.
 - **A class field with a default value still has to be set** to pass the compile-time check. `status: string = "open"` and `status!: string` are the same type, so the builder cannot know the class supplies the value. The default is still applied when you skip the setter and call `buildUnsafe()`; the usual answer is a factory that sets it (`static createWithDefaults(): BuilderWith<TicketBuilder, "status">`). A runtime `requiredFields` entry does count the default: see [Required Fields](#-required-fields-and-validators).
 - **A class that keeps state in `#private` fields, a closure or a `WeakMap`** cannot be copied field by field, and the builder cannot detect that. Give it a [`builderClone`](#classes-the-builder-cannot-copy-builderclone) method.
+- **`expect(builder).toEqual(expect.any(ProductBuilder))` fails.** A builder answers test frameworks as a matcher that matches only an equal builder (see [A forgotten `.build()`](#a-forgotten-build)). When both values are matchers, Vitest, Jest and Playwright call neither and compare the two structurally. Use `expect(builder).toBeInstanceOf(ProductBuilder)`.
 
 ## ⬆️ Upgrading from 1.x
 
@@ -823,6 +834,7 @@ These only show when the code runs:
 - A class builder's runtime `requiredFields` count a value the class supplies itself, such as a field initializer.
 - A builder has no internal fields at run time (`(builder as any)._actual`); use `buildPartial()`.
 - Node.js 20 or later is required (`engines` in `package.json`).
+- Builders with different values are no longer deep-equal in `toEqual` and `assert.deepStrictEqual`, and `expect(builder).toEqual(expect.any(ProductBuilder))` fails; use `toBeInstanceOf`.
 
 ## 📚 API Reference
 

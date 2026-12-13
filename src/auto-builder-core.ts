@@ -6,6 +6,7 @@
  */
 
 import { CeriosBuilderError } from "./builder-error";
+import { VISIBLE_VALUES, isBuilder } from "./builder-registry";
 import type {
 	DeepReadonly,
 	DemandedKeys,
@@ -70,10 +71,11 @@ export const RESERVED_BUILDER_NAMES = [
 	// builder and `JSON.stringify(builder)` throws instead of serialising the builder.
 	"then",
 	"toJSON",
-	// Not a real member either. Jest, Playwright and Jasmine treat any value whose
+	// Not a real member either. Vitest, Jest, Playwright and Jasmine treat any value whose
 	// `asymmetricMatch` is a function as an asymmetric matcher (`expect.anything()`) and call
 	// it to decide equality. A generated setter there returned a new builder, which is truthy,
-	// so a builder passed to a matcher by mistake matched every value.
+	// so a builder passed to a matcher by mistake matched every value. The proxy answers with
+	// `matchesOnlyAnEqualBuilder` instead.
 	"asymmetricMatch",
 ] as const;
 
@@ -199,12 +201,17 @@ export const builderClone: unique symbol = Symbol.for("@cerios/cerios-builder.bu
  * Flattening it to a plain object loses every method on it, which matters as soon as a
  * nested builder contributes a real instance to the parent's state.
  *
+ * A builder is not copied: it is kept as it is. A builder among the values is a forgotten
+ * `.build()`, and a copy of one was a bare object without the builder's values, so the values
+ * were lost and `JSON.stringify` printed `{}` instead of failing. A builder never changes
+ * either, so sharing one is safe.
+ *
  * @param obj - The value to clone
  * @param seen - Cycle-tracking map; callers do not pass this
  * @internal
  */
 export function deepClone<V>(obj: V, visited?: WeakMap<object, unknown>): V {
-	if (obj === null || typeof obj !== "object") {
+	if (obj === null || typeof obj !== "object" || isBuilder(obj)) {
 		return obj;
 	}
 	// Created only now: most values handed to a setter are primitives and never need it.
@@ -521,11 +528,13 @@ const HARDENABLE_PROTOTYPES = new WeakMap<object, ReadonlyArray<object>>();
  * - A built-in that cannot be copied, wherever it came from - a class may create its own
  *   `AbortController`. These keep their state in own properties on some runtimes, so a frozen
  *   one stops working (`controller.abort()` throws).
+ * - A builder (a forgotten `.build()`, kept by the copy as it is). Freezing it would freeze a
+ *   builder the caller still holds.
  *
  * @internal
  */
 function isLeftUnhardened(obj: object): boolean {
-	if (ArrayBuffer.isView(obj) || SHARED_VALUES.has(obj)) {
+	if (ArrayBuffer.isView(obj) || SHARED_VALUES.has(obj) || isBuilder(obj)) {
 		return true;
 	}
 	const prototype = Object.getPrototypeOf(obj) as object | null;
@@ -934,7 +943,8 @@ function hardenOwnValues(obj: object, mode: "freeze" | "seal", seen: WeakSet<obj
  * copy-on-write already treats nested data.
  *
  * The builder's own state is not among those properties: it lives outside the builder (see
- * `builder-state.ts`), and the caller registers the copy's state.
+ * `builder-state.ts`), and the caller registers the copy's state. The source's visible values
+ * ({@link VISIBLE_VALUES}) are left out too: registering the copy shows the copy's own.
  *
  * @param source - The builder being forked. This is the Proxy; `Reflect.*` forwards to the
  * target, and copying descriptors preserves getters and non-enumerable fields.
@@ -943,6 +953,9 @@ function hardenOwnValues(obj: object, mode: "freeze" | "seal", seen: WeakSet<obj
 export function createBuilderCopy<S extends object>(source: S): S {
 	const copy = Object.create(Object.getPrototypeOf(source) as object) as Record<string, unknown>;
 	for (const key of Reflect.ownKeys(source)) {
+		if (key === VISIBLE_VALUES) {
+			continue;
+		}
 		const descriptor = Reflect.getOwnPropertyDescriptor(source, key);
 		if (descriptor) {
 			Object.defineProperty(copy, key, descriptor);
@@ -968,12 +981,32 @@ function refuseSerialization(): never {
 }
 
 /**
+ * The `asymmetricMatch` a builder answers with: it matches only a builder of the same class
+ * with equal values.
+ *
+ * Test frameworks call `asymmetricMatch` on the expected value. Vitest's `toMatchObject`
+ * compares only the string keys of the expected object, and a builder has none, so a builder
+ * there (a forgotten `.build()`) matched every object. With this, it matches nothing but an
+ * equal builder. When both values are matchers (`expect(builder).toEqual(expect.any(X))`),
+ * the frameworks call neither and compare the two structurally, so that comparison fails.
+ * @internal
+ */
+function matchesOnlyAnEqualBuilder(builder: object): (other: unknown) => boolean {
+	return (other) => isBuilder(other) && deepEquals(builder, other);
+}
+
+/**
  * Proxy handler shared by both auto builders. Real members always win; any other
  * accessed name becomes a bare property setter that delegates to the inherited
  * (hidden) `setProperty`, so copy-on-write re-proxies through `this.constructor`.
  * @internal
  */
 export const autoSetterHandler: ProxyHandler<object> = {
+	// Vitest recognises a matcher with `"asymmetricMatch" in value`, which a `get` trap alone
+	// does not answer. Reporting a property that the target lacks is always allowed.
+	has(target, prop) {
+		return prop === "asymmetricMatch" || Reflect.has(target, prop);
+	},
 	get(target, prop, receiver) {
 		// Symbols (Symbol.toPrimitive, Symbol.iterator, inspection hooks, ...) forward to the target.
 		if (typeof prop === "symbol") {
@@ -982,16 +1015,18 @@ export const autoSetterHandler: ProxyHandler<object> = {
 		// Reserved names are checked before `prop in target` so this branch stays the single
 		// source of truth: a name is reserved because the list says so, not because it happens
 		// to resolve on the prototype chain today. `SetterName` is derived from the same list,
-		// so the generated types and this runtime can never disagree. `then` and
-		// `asymmetricMatch` are entries with no backing member; `Reflect.get` returns
-		// undefined for them, which is exactly what makes `await builder` resolve and test
-		// frameworks see a plain object.
+		// so the generated types and this runtime can never disagree. `then`, `toJSON` and
+		// `asymmetricMatch` are entries with no backing member. `Reflect.get` returns
+		// undefined for `then`, which is exactly what makes `await builder` resolve.
 		// `auto-builder-core-reserved-names.test.ts` fails if a member escapes the list.
 		if (RESERVED_SET.has(prop)) {
 			// A builder has no JSON form: JSON.stringify reaching one is a forgotten .build().
-			// A toJSON the builder subclass declares itself still wins.
+			// A toJSON or asymmetricMatch the builder subclass declares itself still wins.
 			if (prop === "toJSON" && !("toJSON" in target)) {
 				return refuseSerialization;
+			}
+			if (prop === "asymmetricMatch" && !("asymmetricMatch" in target)) {
+				return matchesOnlyAnEqualBuilder(receiver as object);
 			}
 			return Reflect.get(target, prop, receiver);
 		}

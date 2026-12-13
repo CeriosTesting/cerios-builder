@@ -32,7 +32,7 @@ const RESERVED = new Set<string>(RESERVED_BUILDER_NAMES);
 
 // `then`, `toJSON` and `asymmetricMatch` are reserved without being real members: the proxy
 // intercepts them so `await builder` resolves, `JSON.stringify(builder)` does not serialise a
-// setter, and Jest does not mistake a builder for an asymmetric matcher.
+// setter, and a builder given to a test matcher matches only an equal builder.
 const RESERVED_WITHOUT_MEMBER = new Set(["then", "toJSON", "asymmetricMatch"]);
 
 // `__proto__` is the reverse: a real member that must NOT be reserved. Reserving it
@@ -103,12 +103,13 @@ describe("auto builder reserved names", () => {
 		const memberless = [...RESERVED_BUILDER_NAMES].filter((name) => RESERVED_WITHOUT_MEMBER.has(name));
 		const withMember = [...RESERVED_BUILDER_NAMES].filter((name) => !RESERVED_WITHOUT_MEMBER.has(name));
 
-		for (const name of memberless.filter((memberlessName) => memberlessName !== "toJSON")) {
-			expect(builder[name]).toBeUndefined();
-		}
-		// Not a member either, but answered with a function that refuses serialisation.
+		expect(memberless).toEqual(["then", "toJSON", "asymmetricMatch"]);
+		expect(builder.then).toBeUndefined();
+		// Not members either, but answered with a function: one that refuses serialisation, and
+		// one that matches only an equal builder. Neither is a setter, which returns a builder.
 		expect(builder.toJSON).toBeTypeOf("function");
 		expect(builder.toJSON).toBe(builder.toJSON);
+		expect((builder.asymmetricMatch as (other: unknown) => unknown)({})).toBe(false);
 		for (const name of withMember) {
 			// A setter would be a fresh 1-arg arrow function on every access; a real member
 			// is stable across accesses.

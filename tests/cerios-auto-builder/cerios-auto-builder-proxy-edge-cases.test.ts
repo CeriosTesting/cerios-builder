@@ -36,13 +36,29 @@ describe("CeriosAutoBuilder - proxy edge cases", () => {
 		expect(JSON.stringify(builder.buildPartial())).toBe('{"id":"1"}');
 	});
 
-	it("is not mistaken for an asymmetric matcher by Jest-style test frameworks", () => {
-		// Jest, Playwright and Jasmine call `value.asymmetricMatch(other)` when it is a function
-		// and take a truthy result as "equal". A generated setter there returned a builder, so
-		// a builder passed to a matcher by mistake (a forgotten .build()) matched anything.
-		const builder = SimpleBuilder.create().id("1") as unknown as Record<string, unknown>;
+	it("matches only an equal builder when a test framework treats it as an asymmetric matcher", () => {
+		// Vitest, Jest, Playwright and Jasmine call `value.asymmetricMatch(other)` when it is a
+		// function and take a truthy result as "equal". A generated setter there returned a
+		// builder, so a builder passed to a matcher by mistake (a forgotten .build()) matched anything.
+		const builder = SimpleBuilder.create().id("1");
+		const asymmetricMatch = (builder as unknown as { asymmetricMatch(this: void, other: unknown): unknown })
+			.asymmetricMatch;
 
-		expect(builder.asymmetricMatch).toBeUndefined();
+		expect("asymmetricMatch" in builder).toBe(true);
+		expect(asymmetricMatch({ id: "1" })).toBe(false);
+		expect(asymmetricMatch(SimpleBuilder.create().id("2"))).toBe(false);
+		expect(asymmetricMatch(WeirdBuilder.create().id("1"))).toBe(false);
+		expect(asymmetricMatch(SimpleBuilder.create().id("1"))).toBe(true);
+	});
+
+	it("keeps an asymmetricMatch the builder subclass declares itself", () => {
+		class MatchingBuilder extends CeriosAutoBuilder<{ id: string }>() {
+			asymmetricMatch(): string {
+				return "own";
+			}
+		}
+
+		expect(new MatchingBuilder().asymmetricMatch()).toBe("own");
 	});
 
 	it("still sets a property named asymmetricMatch through asymmetricMatchProp", () => {

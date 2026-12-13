@@ -18,7 +18,7 @@
    - `grep -rn "clearOptionalProperties" src`: each of these builders needs runtime `requiredFields` (item 13)
    - `catch` blocks around a build that test for the error a validator throws, such as `TypeError` (item 12)
    - `grep -rnE "\._actual|\._requiredFields|\._validators|\._classConstructor" src`: reads of a builder's 1.x internal fields (item 16)
-3. Run your tests. A builder passed to `JSON.stringify` (item 14) or a class builder's required field that the class now supplies (item 15) shows up there.
+3. Run your tests. A builder passed to `JSON.stringify` (item 14), a class builder's required field that the class now supplies (item 15) and two builders compared with each other (item 18) show up there.
 
 ## Breaking changes
 
@@ -75,6 +75,10 @@ These compile unchanged. Search for them before upgrading (see the [checklist](#
 15. **A class builder's runtime required fields count what the class supplies.** A required field the builder did not set is looked up on the instance before it is reported as missing, so a field initializer (`status = "open"`) or a value the constructor derives satisfies it. A build that threw `MISSING_REQUIRED_FIELDS` for such a field now succeeds. In that case the class is constructed before the build fails or succeeds, where 1.x failed without constructing it; if the constructor throws, the missing fields are reported with its error as `cause`. A builder that sets every required field is checked as before.
 16. **A builder has no internal fields at run time.** Code that read them (`(builder as any)._actual`) now gets the generated setter for a property of that name instead of the data: use `buildPartial()`. A builder method detached from its builder (`const { build } = builder; build()`) throws a `TypeError` that says so.
 17. **Node.js 20 or later is required.** `package.json` now declares `"engines": { "node": ">=20" }`; 1.x declared nothing. CI tests every release on Node 20, 22, 24 and 26. npm and pnpm only warn about an unsupported Node version unless `engine-strict` is set; Yarn 1 refuses to install.
+18. **A builder shows its values, so builders with different values are no longer equal.** 1.x builders had no visible properties, so `toEqual`, `toStrictEqual` and `assert.deepStrictEqual` found any two builders of a class equal, and `console.log(builder)` printed `{}`. A builder now shows the values set so far under a symbol-keyed property, and a builder given to a test framework as the expected value matches only an equal builder. This changes three results:
+    - A test that compares two builders with different values now fails. It passed by accident: compare the built objects, `a.build()` and `b.build()`.
+    - `expect(builder).toEqual(expect.any(UserBuilder))` now fails, because Vitest, Jest and Playwright compare two matchers structurally. Use `expect(builder).toBeInstanceOf(UserBuilder)`.
+    - A builder among the values (a forgotten `.build()`, such as `.customer(customerBuilder)`) is kept as that builder in what is built. 1.x turned it into an object without its values, so the built object had `customer: {}`. `JSON.stringify` of such a built object now throws `BUILDER_SERIALIZED`.
 
 ## Other behaviour changes you might notice
 
@@ -86,7 +90,7 @@ Each of these fixes a problem, but changes a result that code or a test could ob
 - **`buildDeepFrozen()` and `buildDeepSealed()` reach into `Map` and `Set`.** The objects stored in them are frozen or sealed too. Typed arrays, `DataView`s and the values that cannot be copied are left as they are: JavaScript refuses to freeze typed arrays, and the caller still holds the same uncopyable object.
 - **Symbol-keyed values are carried through.** 1.x dropped a value under a symbol key from nested values, seed data, `from()`, `clone()` and every build. Enumerable symbol keys are kept now.
 - **A required field with a dot in its own name works.** `requiredFields: { "odata.type": true }` refers to the property named `odata.type` when the builder holds one, and is read as a nested path otherwise. In 1.x such a property was always reported missing, and `clearOptionalProperties()` dropped it.
-- **A builder is no longer mistaken for a Jest matcher.** `expect(actual).toEqual(builder)` with a forgotten `.build()` passed in Jest, Playwright and Jasmine for any `actual` (Vitest was not affected). It now fails with the framework's normal "not equal" message.
+- **A builder is no longer mistaken for a matcher that matches everything.** `expect(actual).toEqual(builder)` with a forgotten `.build()` passed in Jest, Playwright and Jasmine for any `actual`, and `expect(order).toMatchObject({ customer: builder })` passed for any `customer`. A builder in the expected value now matches only an equal builder (breaking change 18), so these fail with the framework's normal "not equal" message.
 - **Every error is a `CeriosBuilderError` with a `code`.** Invalid constructor options and an unsafe property key (`__proto__`) threw a plain `Error`; they throw a `CeriosBuilderError` with the same message now, which is still `instanceof Error`. The message for missing required fields, and the one for a validator that returned `false`, gained a hint at the end. Each message still starts with the same text, and `missingFields` and `validationErrors` are unchanged; only a test that compares the whole message exactly needs updating.
 - **Editor text reads better.** Hovers and build errors show `BuilderWithProperty<UserBuilder, User, "id">` where 1.x showed `InternalBuilderStep<...>`, and `build()` inside your own builder method names the properties (`RequiredPropertiesNotSet<"id" | "name", this, ...>`) instead of a truncated type.
 - **Setters and builds are faster:** a copy-on-write step copies fewer properties.
