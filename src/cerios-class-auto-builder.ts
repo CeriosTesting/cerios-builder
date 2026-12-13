@@ -219,6 +219,12 @@ export interface ClassAutoBuilderOptions<T extends object> {
 	 * not on the built instance. It runs in every build method, after the runtime checks of the
 	 * validating ones and before the instance validators.
 	 *
+	 * A `readonly` field or a getter has no setter: pass its value in the seed data
+	 * (`new PointBuilder({ x: 3, y: 4 })`). With `construct` the seed data may hold a getter's
+	 * value as well, since nothing is assigned to the instance.
+	 *
+	 * The class may have any constructor with `construct`, `private` and `protected` included.
+	 *
 	 * @example
 	 * ```typescript
 	 * class Point {
@@ -267,6 +273,21 @@ function assertClassAutoBuilderOptions(options: unknown): void {
 	if (construct !== undefined && typeof construct !== "function") {
 		fail(`construct must be a function but received ${construct === null ? "null" : typeof construct}`);
 	}
+	// A class cannot be called without `new`, so it failed at the first build with a bare TypeError.
+	if (typeof construct === "function" && isClass(construct)) {
+		fail(
+			`construct must be a function that makes the instance, such as (data) => new ${construct.name}(...), but received the class ${construct.name} itself`,
+		);
+	}
+}
+
+/**
+ * Whether the function is a class, which cannot be called without `new`. Only a class written
+ * with the `class` keyword can be recognised; that is the one JavaScript refuses to call.
+ * @internal
+ */
+function isClass(fn: unknown): boolean {
+	return /^class\b/.test(Function.prototype.toString.call(fn));
 }
 
 /**
@@ -327,8 +348,8 @@ const CONSTRUCT_RUNTIME_CACHE = new WeakMap<object, WeakMap<object, ClassAutoBui
  * @param options - `construct`, to make the instance yourself
  * @template T - The class type to build
  * @returns An abstract base class to extend
- * @throws {CeriosBuilderError} with code `INVALID_OPTIONS` for an unknown option or a
- * `construct` that is not a function
+ * @throws {CeriosBuilderError} with code `INVALID_OPTIONS` for an unknown option, or a
+ * `construct` that is not a function or is a class
  */
 export function CeriosClassAutoBuilder<T extends object>(
 	classConstructor: ClassConstructor<T>,
@@ -347,15 +368,28 @@ export function CeriosClassAutoBuilder<T extends object>(
 	classConstructor: abstract new (...args: never[]) => T,
 	options: NoInfer<Required<ClassAutoBuilderOptions<T>>>,
 ): ClassAutoBuilderConstructor<T>;
+/**
+ * Creates a class auto builder for a class whose constructor is `private` or `protected`, so
+ * only the class itself can make an instance (`Token.of(value)`). `construct` makes it.
+ *
+ * @param classConstructor - The class being built
+ * @param options - `construct`, which makes the instance from the collected values
+ * @template T - The class type to build
+ * @returns An abstract base class to extend
+ */
 export function CeriosClassAutoBuilder<T extends object>(
-	classConstructorArgument: abstract new (...args: never[]) => T,
+	classConstructor: { readonly prototype: T },
+	options: NoInfer<Required<ClassAutoBuilderOptions<T>>>,
+): ClassAutoBuilderConstructor<T>;
+export function CeriosClassAutoBuilder<T extends object>(
+	classConstructorArgument: { readonly prototype: T },
 	options?: ClassAutoBuilderOptions<T>,
 ): ClassAutoBuilderConstructor<T> {
 	assertClassAutoBuilderOptions(options);
 	// Without `construct` only a constructor that takes the data object gets here (the first
 	// overload). With it, the constructor is never called by the builder, only used for
-	// `instanceof` and its prototype.
-	const classConstructor = classConstructorArgument as ClassConstructor<T>;
+	// `instanceof` and its prototype, so a private one is fine.
+	const classConstructor = classConstructorArgument as unknown as ClassConstructor<T>;
 	const construct = options?.construct;
 	const cacheForClass = construct === undefined ? RUNTIME_CACHE : CONSTRUCT_RUNTIME_CACHE.get(classConstructor);
 	const cached = cacheForClass?.get(construct ?? classConstructor);

@@ -389,7 +389,8 @@ export abstract class CeriosClassBuilder<T extends object> {
 	 * @param key - The data property to set
 	 * @param value - Its value, copied on the way in
 	 * @returns A new builder with the property set
-	 * @throws {CeriosBuilderError} If the key is `__proto__` or a getter-only accessor
+	 * @throws {CeriosBuilderError} If the key is `__proto__`, or a getter-only accessor on a
+	 * builder without `construct`
 	 */
 	setProperty<K extends keyof DataPropertiesOnly<T>>(
 		key: K,
@@ -397,7 +398,11 @@ export abstract class CeriosClassBuilder<T extends object> {
 	): BuilderWithProperty<this, T, K & keyof T> {
 		assertSafeKey(key);
 		const state = classState<T>(this);
-		assertNotGetterOnly(state.classConstructor, key);
+		// With `construct` nothing is assigned to the instance, so a value for a getter is just a
+		// value handed to `construct`.
+		if (state.construct === undefined) {
+			assertNotGetterOnly(state.classConstructor, key);
+		}
 		const data = {
 			...state.data,
 			// Copied on the way in: the caller keeps the original, and changing it later must
@@ -613,7 +618,8 @@ function classState<T extends object>(builder: unknown): ClassBuilderState<T> {
 
 /**
  * Validates the seed data a class builder is constructed with and returns its initial state.
- * Seed data bypasses `setProperty`, so it needs the same getter-only guard here.
+ * Seed data bypasses `setProperty`, so it needs the same getter-only guard here. A builder with
+ * `construct` skips it, as `setProperty` does: nothing is assigned to its instance.
  * @internal
  */
 export function initialClassState<T extends object>(
@@ -623,8 +629,10 @@ export function initialClassState<T extends object>(
 	validators: ReadonlyArray<StoredValidator<T>>,
 	construct: ClassConstructFunction<T> | undefined,
 ): ClassBuilderState<T> {
-	for (const key of Object.keys(data)) {
-		assertNotGetterOnly(classConstructor, key);
+	if (construct === undefined) {
+		for (const key of Object.keys(data)) {
+			assertNotGetterOnly(classConstructor, key);
+		}
 	}
 	return { classConstructor, construct, data, requiredFields, validators };
 }

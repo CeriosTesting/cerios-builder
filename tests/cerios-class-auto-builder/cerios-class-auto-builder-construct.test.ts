@@ -156,7 +156,7 @@ describe("the construct option", () => {
 		expect(shape.area()).toBe(4);
 	});
 
-	it("keeps from(), clone() and the getter-only guard working", () => {
+	it("keeps from() and clone() working", () => {
 		class Labelled extends Point {
 			get description(): string {
 				return `${this.x},${this.y}`;
@@ -168,8 +168,68 @@ describe("the construct option", () => {
 
 		const builder = LabelledBuilder.from(new Labelled(5, 6));
 		expect(builder.clone().build().description).toBe("5,6");
-		const untyped = builder as unknown as { setProperty(key: string, value: unknown): unknown };
-		expect(captureError(() => untyped.setProperty("description", "x")).code).toBe("READ_ONLY_ACCESSOR");
+	});
+
+	it("passes a value for a getter to construct, from seed data or setProperty", () => {
+		class Money {
+			readonly #cents: number;
+
+			constructor(cents: number) {
+				this.#cents = cents;
+			}
+
+			get cents(): number {
+				return this.#cents;
+			}
+		}
+		class MoneyBuilder extends CeriosClassAutoBuilder(Money, { construct: (data) => new Money(data.cents ?? 0) }) {}
+		const untyped = new MoneyBuilder() as unknown as { setProperty(key: string, value: unknown): MoneyBuilder };
+
+		expect(new MoneyBuilder({ cents: 500 }).build().cents).toBe(500);
+		expect(untyped.setProperty("cents", 250).build().cents).toBe(250);
+	});
+
+	it("still rejects a value for a getter without construct, where it would be assigned", () => {
+		class Temperature {
+			celsius = 0;
+
+			constructor(data?: Partial<Temperature>) {
+				Object.assign(this, data);
+			}
+
+			get fahrenheit(): number {
+				return this.celsius * 1.8 + 32;
+			}
+		}
+		class TemperatureBuilder extends CeriosClassAutoBuilder(Temperature) {}
+		const untyped = new TemperatureBuilder() as unknown as { setProperty(key: string, value: unknown): unknown };
+
+		expect(captureError(() => untyped.setProperty("fahrenheit", 50)).code).toBe("READ_ONLY_ACCESSOR");
+		expect(captureError(() => new TemperatureBuilder({ fahrenheit: 50 })).code).toBe("READ_ONLY_ACCESSOR");
+	});
+
+	it("accepts a class with a private or protected constructor", () => {
+		class Token {
+			private constructor(readonly value: string) {}
+
+			static of(value: string): Token {
+				return new Token(value);
+			}
+		}
+		class Guarded {
+			protected constructor(readonly level: number) {}
+
+			static at(level: number): Guarded {
+				return new Guarded(level);
+			}
+		}
+		class TokenBuilder extends CeriosClassAutoBuilder(Token, { construct: (data) => Token.of(data.value ?? "") }) {}
+		class GuardedBuilder extends CeriosClassAutoBuilder(Guarded, {
+			construct: (data) => Guarded.at(data.level ?? 1),
+		}) {}
+
+		expect(new TokenBuilder({ value: "t" }).build().value).toBe("t");
+		expect(new GuardedBuilder().build().level).toBe(1);
 	});
 });
 
@@ -232,6 +292,17 @@ describe("invalid options", () => {
 			CeriosClassAutoBuilder(Point, { construct: "new" }),
 		);
 		expect(notAFunction.code).toBe("INVALID_OPTIONS");
+	});
+
+	it("throws INVALID_OPTIONS for a class passed as construct, which cannot be called without new", () => {
+		const error = captureError(() =>
+			// @ts-expect-error - construct is a function that makes the instance, not the class
+			CeriosClassAutoBuilder(Point, { construct: Point }),
+		);
+		expect(error.code).toBe("INVALID_OPTIONS");
+		expect(error.message).toBe(
+			"Invalid CeriosClassAutoBuilder options: construct must be a function that makes the instance, such as (data) => new Point(...), but received the class Point itself. The options are { construct?: (data) => instance }.",
+		);
 	});
 
 	it.each([
