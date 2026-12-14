@@ -28,8 +28,14 @@ jobs:
       - name: Linting & Type-aware lint
         run: npm run lint
 
-      - name: Type check
+      - name: Type check (TypeScript 7)
         run: npm run compile
+
+      - name: Type check (TypeScript 6)
+        run: npm run compile:ts6
+
+      - name: Type check (oldest supported TypeScript)
+        run: npm run compile:oldest-ts
 
       - name: Check formatting
         run: npm run format:check
@@ -42,3 +48,41 @@ jobs:
 
       - name: Validate package exports
         run: npm run check-exports
+
+      - name: Upload the built package
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist
+
+  node-versions:
+    name: Node ${{ matrix.node }}
+    needs: build-test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep in step with "engines" in package.json.
+        node: [20, 22, 24, 26]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm run test
+
+      - name: Download the built package
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Smoke-test the built package
+        run: npm run test:dist

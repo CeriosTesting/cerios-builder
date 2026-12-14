@@ -1,27 +1,36 @@
-// oxlint-disable typescript/no-deprecated
 import {
 	BuildableThis,
 	assertSafeKey,
-	assertSafePath,
+	assertValidator,
 	deepClone,
+	deepCloneState,
 	deepEquals,
 	deepHarden,
+	findMissingRequiredFields,
+	ownEnumerableKeys,
 	pickRequiredRoots,
 	toRequiredPaths,
 } from "./auto-builder-core";
-import { CeriosBuilderError, runValidatorsAgainst } from "./builder-error";
+import { CeriosBuilderError, ValidatorFailures, runValidatorsAgainst, throwIfInvalid } from "./builder-error";
+import { BuilderState, StoredValidator, forkBuilder, stateOf } from "./builder-state";
+import type { BuilderWithProperty, InternalBuilderBrand } from "./cerios-builder";
 import type {
 	BuilderTargetMarker,
+	DataPropertiesOnly,
 	DeepReadonly,
-	NoRemovedRequiredProperties,
+	IsTypeInList,
+	MaxPathDepth,
 	OptionalKeys,
+	PathLeaf,
+	PathStep,
 	RemovedRequiredProperties,
 	RequiredFieldsRecord,
 	RequiredKeys,
-	TargetOfMarker,
-	UnionToIntersection,
 	WritableKeys,
 } from "./types";
+
+// Defined next to the other shared types; still importable from here, as before.
+export type { DataPropertiesOnly } from "./types";
 
 /**
  * Type representing a class constructor that can be instantiated with optional partial data.
@@ -30,14 +39,23 @@ import type {
 export type ClassConstructor<T> = new (data?: Partial<T>) => T;
 
 /**
- * Getter-only accessor names per target class, computed once per class.
- * @internal
+ * Makes the class instance from the values a class builder collected; see the `construct`
+ * option of `CeriosClassAutoBuilder`. Receives a copy of the values set so far, so it may
+ * change them freely, and must return an instance of the class.
+ *
+ * @template T - The class being built
  */
-const GETTER_ONLY_KEYS_CACHE = new WeakMap<object, ReadonlySet<string>>();
+export type ClassConstructFunction<T> = (data: Partial<DataPropertiesOnly<T>>) => T;
 
 /**
- * Collects the names on the class's prototype chain that resolve to an accessor with a
- * getter but no setter. The nearest descriptor wins, so a derived class that redeclares an
+ * Getter-only accessor keys per target class, computed once per class.
+ * @internal
+ */
+const GETTER_ONLY_KEYS_CACHE = new WeakMap<object, ReadonlySet<PropertyKey>>();
+
+/**
+ * Collects the keys on the class's prototype chain, string and symbol alike, that resolve to an
+ * accessor with a getter but no setter. The nearest descriptor wins, so a derived class that redeclares an
  * inherited getter-only accessor as a getter/setter pair makes the name writable again.
  *
  * `DataPropertiesOnly` cannot exclude these at the type level - a getter is structurally
@@ -45,16 +63,17 @@ const GETTER_ONLY_KEYS_CACHE = new WeakMap<object, ReadonlySet<string>>();
  *
  * @internal
  */
-function getterOnlyKeys(ctor: ClassConstructor<object>): ReadonlySet<string> {
+function getterOnlyKeys(ctor: ClassConstructor<object>): ReadonlySet<PropertyKey> {
 	const cached = GETTER_ONLY_KEYS_CACHE.get(ctor);
 	if (cached) {
 		return cached;
 	}
-	const keys = new Set<string>();
-	const seen = new Set<string>();
+	const keys = new Set<PropertyKey>();
+	const seen = new Set<PropertyKey>();
 	let proto: object | null = ctor.prototype as object | null;
 	while (proto && proto !== Object.prototype) {
-		for (const name of Object.getOwnPropertyNames(proto)) {
+		// Symbol keys too: a symbol-keyed getter failed at build with a bare TypeError.
+		for (const name of Reflect.ownKeys(proto)) {
 			if (seen.has(name)) {
 				continue;
 			}
@@ -79,14 +98,23 @@ function getterOnlyKeys(ctor: ClassConstructor<object>): ReadonlySet<string> {
 const PROBE_DEFAULTS_CACHE = new WeakMap<object, Record<string, unknown> | null>();
 
 /**
+ * The validators that run on the built instance instead of on the collected values: the
+ * wrappers `addInstanceValidator()` creates. They travel in the builder's one validator
+ * list, and this is what tells the two kinds apart. Weak, so a builder that goes away takes
+ * its validators with it.
+ * @internal
+ */
+const INSTANCE_VALIDATORS = new WeakSet<object>();
+
+/**
  * The property values a target class produces when constructed with no data at all.
  *
  * This is what separates a field initializer's untouched default from a value the
  * constructor genuinely derived from the builder's data - both are non-`undefined` on the
  * built instance, and nothing else distinguishes them.
  *
- * Constructed at most once per class and only on the ambiguous path, so classes that take
- * no data parameter or assign straight through never pay for it. A constructor that demands
+ * Constructed at most once per class and only on the ambiguous path, so classes that never
+ * read the data or assign it straight through never pay for it. A constructor that demands
  * arguments throws here; that is recorded as `null`, and the caller then falls back to
  * assigning, which keeps the builder's "what you set is what you get" guarantee rather than
  * silently dropping a value.
@@ -123,6 +151,14 @@ function probeDefaults(ctor: ClassConstructor<object>): Record<string, unknown> 
  * consumed it, and the built value was silently dropped.
  *
  * The question is per key, and it is "did the constructor derive this value from the data?"
+ * A constructor with `length` 0 is taken not to use the data. For any other, the value is
+ * compared with what the class produces without any data.
+ *
+ * `length` 0 also covers a parameter with a default (`data: Partial<T> = {}`), a rest
+ * parameter, and a subclass without a constructor of its own, whose values are assigned
+ * over whatever the constructor derived. Observing what the constructor reads instead was
+ * tried; every way of doing it (accessors on the data, a `Proxy` of it) shows through to a
+ * constructor that keeps its data, and the README documents the limitation instead.
  *
  * A module-level function rather than a method: every runtime member of the builder has to
  * be reserved, and reserving a name costs users a property they can no longer declare.
@@ -139,8 +175,8 @@ function shouldAssign<T extends object>(
 	if (instance[key] === data[key]) {
 		return false;
 	}
-	// No data parameter declared, so the constructor cannot have derived anything from the
-	// data - whatever is on the instance is a field initializer default.
+	// No data parameter declared, so the constructor is taken not to have derived anything
+	// from the data - whatever is on the instance is a field initializer default.
 	if (ctor.length === 0) {
 		return true;
 	}
@@ -160,6 +196,80 @@ function shouldAssign<T extends object>(
 }
 
 /**
+ * Makes the instance through the builder's `construct` option. Nothing is assigned afterwards:
+ * the function decides what the instance holds.
+ *
+ * @throws {CeriosBuilderError} with code `INVALID_OPTIONS` if the function returns something
+ * that is not an instance of the class
+ */
+function constructThrough<T extends object>(state: ClassBuilderState<T>, construct: ClassConstructFunction<T>): T {
+	// A copy, like the data handed to a constructor: the function may change what it is given.
+	const instance: unknown = construct(deepCloneState(state.data));
+	if (!(instance instanceof state.classConstructor)) {
+		throw new CeriosBuilderError(
+			`The construct option of the ${state.classConstructor.name} builder returned ${describeConstructed(instance)}, not an instance of ${state.classConstructor.name}.`,
+			[],
+			[],
+			{ code: "INVALID_OPTIONS" },
+		);
+	}
+	return instance;
+}
+
+/** Names what a `construct` function returned, for its error message. */
+function describeConstructed(value: unknown): string {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) {
+		return String(value);
+	}
+	const prototype = Object.getPrototypeOf(value) as { constructor?: { name?: string } } | null;
+	if (prototype === null || prototype === Object.prototype) {
+		return "a plain object";
+	}
+	// An anonymous class has the name "", not undefined.
+	const name = prototype.constructor?.name ?? "";
+	return name === "" ? "an instance of an anonymous class" : `an instance of ${name}`;
+}
+
+/**
+ * Makes the instance from the builder's state, without any check: through the `construct`
+ * option when the builder has one, otherwise with `new Class(data)`.
+ */
+function makeInstance<T extends object>(state: ClassBuilderState<T>): T {
+	return state.construct === undefined
+		? constructTarget(state.classConstructor, state.data)
+		: constructThrough(state, state.construct);
+}
+
+/**
+ * Constructs the target class from the builder's state, without any check.
+ *
+ * Values the constructor derived from the data are left alone; the rest are assigned
+ * afterwards, per key - see `shouldAssign`.
+ */
+function constructTarget<T extends object>(ctor: ClassConstructor<T>, actual: Partial<T>): T {
+	// Constructed from a copy: handing the builder's state to the constructor made the built
+	// instance alias the builder's own nested state, so mutating the result mutated the builder -
+	// and `buildDeepFrozen()` froze the builder in place, silently dropping every later
+	// write. The object builder does the same through `snapshot()`.
+	const data = deepCloneState(actual);
+	const instance = new ctor(data);
+
+	// The write-path guards keep getter-only accessor keys out of the state; filtering
+	// here as well keeps [[Set]] from ever reaching a get-only accessor (which throws a
+	// bare TypeError) should a future write path miss the guard.
+	const getterOnly = getterOnlyKeys(ctor);
+	// Symbol keys included, so a symbol-keyed value in the builder state reaches the
+	// instance even when the constructor does not take the data over itself.
+	const dataKeys = ownEnumerableKeys(data).filter((key) => !getterOnly.has(key)) as (keyof T)[];
+	for (const key of dataKeys) {
+		if (shouldAssign(ctor, instance, data, key)) {
+			(instance as Partial<T>)[key] = data[key];
+		}
+	}
+	return instance;
+}
+
+/**
  * Rejects writes to a getter-only accessor of the target class.
  *
  * Without this, the value sat in the builder state until build, where assigning it threw
@@ -170,742 +280,205 @@ function shouldAssign<T extends object>(
  * @internal
  */
 function assertNotGetterOnly(ctor: ClassConstructor<object>, key: PropertyKey): void {
-	if (typeof key === "string" && getterOnlyKeys(ctor).has(key)) {
+	if (getterOnlyKeys(ctor).has(key)) {
+		const name = typeof key === "symbol" ? key.toString() : `"${String(key)}"`;
 		throw new CeriosBuilderError(
-			`"${key}" is a getter-only accessor on ${ctor.name}; its value is computed by the class and cannot be set through the builder.`,
+			`${name} is a getter-only accessor on ${ctor.name}; its value is computed by the class and cannot be set through the builder.`,
 			[],
 			[],
+			{ code: "READ_ONLY_ACCESSOR" },
 		);
 	}
 }
 
 /**
- * Helper to extract only data properties (exclude methods) from a class type.
- * This allows compile-time validation to work properly with classes.
- * @internal
- */
-export type DataPropertiesOnly<T> = {
-	[K in keyof T as T[K] extends (...args: never[]) => unknown ? never : K]: T[K];
-};
-
-/**
- * Internal brand for class-builder type-state tracking.
- * Prefer `ClassBuilderWith` in public APIs.
- * @internal
- */
-export type InternalClassBrand<T> = {
-	readonly __classBuilderBrand: T;
-};
-
-/**
- * Brand type specifically for class builders that only tracks data properties.
+ * The data properties of class T that a setter can set: no methods, getters or `readonly`
+ * fields. A class builder's `build()` checks these, and they are the keys its `BuilderWith`,
+ * `BuilderWithout`, `removeRequiredProperty()` and `removeOptionalProperty()` accept.
  *
- * @deprecated Prefer `ClassBuilderWith` or `ClassBuilderComposerFromFactory` in user-facing APIs.
- * This type remains exported for backward compatibility.
- */
-export type CeriosClassBrand<T> = InternalClassBrand<T>;
-
-/**
- * The writable data properties of T: what the gate may demand and what a builder can
- * actually assign. Getter-only accessors surface as `readonly` properties, so this view is
- * what keeps them out of the build gate — a gate demanding a computed property would make
- * the class unbuildable through the validated variants.
- * @internal
+ * Getter-only accessors surface as `readonly` properties, so this view is what keeps them out
+ * of the build gate: a gate demanding a computed property would make the class unbuildable
+ * through the validated variants.
+ *
+ * @template T - The class type
  */
 export type WritableDataProperties<T> = Pick<DataPropertiesOnly<T>, WritableKeys<DataPropertiesOnly<T>>>;
-
-/**
- * The condition a class builder must meet to use the compile-time-validated build variants.
- * The build variants check the same condition through their `this` parameter, which on
- * failure resolves to `MissingRequiredProperties<...>` so the compile error names the missing
- * properties; this alias remains for code that states the condition in its own types.
- *
- * Normally the accumulated {@link InternalClassBrand} must cover every required *writable*
- * data property of T. Readonly-typed properties are excluded: a getter-only accessor is
- * indistinguishable from a `readonly` field at the type level, and demanding a computed
- * property would make the class unbuildable (setting it throws at runtime). When T has no
- * required writable data properties there is nothing to track, so the gate dissolves to
- * `unknown` and `build()` is callable on a fresh builder — an all-optional class no longer
- * needs a throwaway setter call before it can build. A builder that had a required property
- * removed via `removeRequiredProperty` never passes the gate.
- *
- * @deprecated Prefer `ClassBuilderWith<YourBuilder>` to type a fully buildable builder; a
- * too-early `build()` names what is missing through `MissingRequiredProperties`.
- * This type remains exported for backward compatibility.
- *
- * @template T - The class type being built
- */
-export type ClassBuildGate<T> = [RequiredKeys<WritableDataProperties<T>>] extends [never]
-	? unknown
-	: InternalClassBrand<WritableDataProperties<T>> & NoRemovedRequiredProperties;
-
-type RootFromPath<P extends string> = P extends `${infer K}.${string}` ? K : P;
-
-type ClassStepKey<T extends object, S extends keyof T | ClassPath<T>> = S extends keyof T
-	? Extract<S, keyof DataPropertiesOnly<T>>
-	: Extract<RootFromPath<S & string>, keyof DataPropertiesOnly<T>>;
-
-/**
- * The class-builder type a setter returns: builder `B` with the root data property of `S`
- * recorded as set. Every generated class auto-builder setter returns this, so it shows up in
- * hovers and in the too-early `build()` error. Don't write it yourself - annotate your own
- * methods with `ClassBuilderWith`. Supports both direct data-property keys ("name") and nested
- * paths ("address.city").
- *
- * @template B - The current builder instance type (usually `this`)
- * @template T - The class type being built
- * @template S - A data-property key or class path
- * @internal
- */
-export type InternalClassBuilderStep<B, T extends object, S extends keyof T | ClassPath<T>> = B &
-	InternalClassBrand<Pick<DataPropertiesOnly<T>, ClassStepKey<T, S>>>;
-
-/**
- * Helper type for fluent class-builder methods.
- * Supports both direct data-property keys ("name") and nested paths ("address.city").
- *
- * @deprecated Prefer `ClassBuilderWith<this, "key", YourBuilder>`: the class type is derived from
- * the builder, so you only name the builder and the data properties the method sets.
- * This type remains exported for backward compatibility.
- *
- * @template B - The current builder instance type (usually `this`)
- * @template T - The class type being built
- * @template S - A data-property key or class path
- */
-export type ClassBuilderStep<B, T extends object, S extends keyof T | ClassPath<T>> = InternalClassBuilderStep<B, T, S>;
-
-/**
- * Brands T's data properties one key at a time and intersects the results, matching the shape
- * that chaining single-key `InternalClassBuilderStep` applications actually produces - rather
- * than one `Pick` over the whole key union. The two are structurally equivalent for concrete
- * types, but not always provably assignable to each other when compared against an unresolved
- * polymorphic `this`, which is what `ClassBuilderWith` is typically instantiated with. Used by
- * `ClassBuilderWith` only - `InternalClassBuilderStep` keeps the plain single-`Pick` formula
- * above, since code overrides it with a still-generic key parameter (`ClassBuilderStep<this, T, K>`)
- * far more often than with an explicit key union, and the plain formula is the one that stays
- * comparable against a deferred `K`.
- * @internal
- */
-type ClassBuilderWithBrand<T extends object, K extends keyof DataPropertiesOnly<T>> = [K] extends [never]
-	? InternalClassBrand<Pick<DataPropertiesOnly<T>, never>>
-	: UnionToIntersection<K extends unknown ? InternalClassBrand<Pick<DataPropertiesOnly<T>, K>> : never>;
-
-/**
- * Helper type for factory methods that return a preconfigured class-builder state.
- *
- * @deprecated Prefer `ClassBuilderWith<YourBuilder, "key">` (or `ClassBuilderWith<YourBuilder>`
- * when every data property is set): the class type is derived from the builder.
- * This type remains exported for backward compatibility.
- *
- * @template B - The class-builder instance type
- * @template T - The class type being built
- * @template S - A data-property key or class path (or union) configured by the factory
- */
-export type ClassBuilderPreset<
-	B,
-	T extends object,
-	S extends keyof DataPropertiesOnly<T> | ClassPath<T>,
-> = InternalClassBuilderStep<B, T, S>;
-
-/**
- * Helper type for callback-based class-builder composition APIs.
- *
- * @deprecated Prefer `ClassBuilderComposerFromFactory<typeof YourBuilder.createWithDefaults>`,
- * which infers both the callback input and the fully buildable output from a factory.
- * This type remains exported for backward compatibility.
- *
- * @template B - The class-builder instance type
- * @template T - The class type being built
- * @template Preset - Optional preset key/path union already configured before callback execution
- */
-export type ClassBuilderComposer<
-	B,
-	T extends object,
-	Preset extends keyof DataPropertiesOnly<T> | ClassPath<T> = never,
-> = (
-	builder: [Preset] extends [never] ? B : InternalClassBuilderStep<B, T, Preset>,
-) => InternalClassBuilderStep<B, T, keyof DataPropertiesOnly<T>>;
-
-/**
- * Extracts the class type built by any class-builder type.
- *
- * Hand-written builders are matched nominally against `CeriosClassBuilder`. Class auto
- * builders (`CeriosClassAutoBuilder(Class)`) declare their instance type as
- * `ClassAutoBuilderApi<T> & ClassAutoSetters<T>`, which is not assignable to
- * `CeriosClassBuilder<T>` (its `protected _actual` only matches when it originates from the
- * same declaration), so they are matched structurally on `buildUnsafe`.
- *
- * @internal
- */
-type ClassBuilderTargetOf<B> =
-	B extends CeriosClassBuilder<infer T>
-		? T
-		: B extends { buildUnsafe(): infer T }
-			? T extends object
-				? T
-				: never
-			: never;
-
-/**
- * The return type of a class-builder factory or custom method, expressed in terms of the
- * builder itself. Prefer this over `ClassBuilderStep`/`ClassBuilderPreset` in your own code:
- * the class type is derived from the builder, so you only name the builder and the data
- * properties the method sets. Class methods are never counted as properties to set.
- *
- * Works for both hand-written `CeriosClassBuilder` subclasses and `CeriosClassAutoBuilder`
- * subclasses.
- *
- * Use root data-property names only. A method that changes a nested value sets its *root*
- * property, so a method updating `address.city` through `this.address(...)` returns
- * `ClassBuilderWith<this, "address">`.
- *
- * In an instance method, add the builder class as a third argument -
- * `ClassBuilderWith<this, "age", PersonBuilder>`. `ClassBuilderWith<this, "age">` describes the
- * same type, but editors cannot list property names for `this`; the class is where they look
- * them up instead, so the data properties autocomplete inside the quotes.
- *
- * @template B - The class-builder type returned (a concrete builder class, or `this` inside a
- * method)
- * @template S - The data properties this method sets. Omit to mean "every data property".
- * @template KeysFrom - The builder class whose data properties `S` is checked against and
- * suggested from. Defaults to `B`; pass the class when `B` is `this`, which `B` must extend.
- *
- * @example
- * ```typescript
- * class PersonBuilder extends CeriosClassAutoBuilder(Person) {
- *   static create(): PersonBuilder { return new PersonBuilder(); }
- *   static createWithDefaults(): ClassBuilderWith<PersonBuilder, "age"> {
- *     return PersonBuilder.create().age(30);
- *   }
- *
- *   asAdult(): ClassBuilderWith<this, "age", PersonBuilder> {
- *     return this.age(18);
- *   }
- * }
- * ```
- */
-export type ClassBuilderWith<
-	B extends KeysFrom,
-	// Constrained on `keyof TargetOfMarker<...>` rather than `keyof DataPropertiesOnly<...>`:
-	// the latter is a key-remapping mapped type, which stays deferred against the
-	// polymorphic `this` type and would reject valid keys in `ClassBuilderWith<this, K>`.
-	// `ClassStepKey` below still narrows the brand payload to data properties only.
-	S extends keyof TargetOfMarker<KeysFrom> = keyof DataPropertiesOnly<TargetOfMarker<B>>,
-	KeysFrom extends BuilderTargetMarker<object> = B,
-> = B & ClassBuilderWithBrand<TargetOfMarker<KeysFrom>, ClassStepKey<TargetOfMarker<KeysFrom>, S>>;
-
-type ClassBuilderBaseFromFactoryReturn<R> = R extends (infer B) & InternalClassBrand<unknown> ? B : R;
-
-type ClassBuilderTargetFromFactoryReturn<R> = ClassBuilderTargetOf<ClassBuilderBaseFromFactoryReturn<R>>;
-
-/**
- * Helper type for composition callbacks based on a class-builder factory method.
- *
- * This infers both the callback input type (including presets/defaults) and the
- * fully-buildable output type directly from the factory return type. The factory may belong
- * to a hand-written `CeriosClassBuilder` subclass or a `CeriosClassAutoBuilder` subclass.
- *
- * @template F - A class-builder factory function type (for example: `typeof MyBuilder.createWithDefaults`)
- */
-export type ClassBuilderComposerFromFactory<F extends (...args: never[]) => unknown> = (
-	builder: ReturnType<F>,
-) => InternalClassBuilderStep<
-	ClassBuilderBaseFromFactoryReturn<ReturnType<F>>,
-	ClassBuilderTargetFromFactoryReturn<ReturnType<F>>,
-	keyof DataPropertiesOnly<ClassBuilderTargetFromFactoryReturn<ReturnType<F>>>
->;
 
 /**
  * Helper type to represent a path through an object structure for class properties.
  * Only considers data properties (excludes methods).
  * Handles optional properties by unwrapping them with NonNullable.
+ *
+ * A path stops at a mutable array (a read-only array or tuple is walked into by its elements,
+ * see {@link PathStep}, so `"lines.0"` and `"lines.0.sku"` work), at a built-in value ({@link PathLeaf}), at a type that is already
+ * on the path (a self-reference such as `parent?: TreeNode`), and at {@link MaxPathDepth}
+ * levels. Without the last two, a self-referencing class recursed without end and the builder
+ * class failed to compile with TS2589.
+ *
+ * @template T - The class type at the current level
+ * @template Seen - The types on the path so far, T last
  * @internal
  */
-type PathImpl<T, K extends keyof DataPropertiesOnly<T> = keyof DataPropertiesOnly<T>> = K extends string | number
+type PathImpl<
+	T,
+	Seen extends unknown[] = [T],
+	K extends keyof DataPropertiesOnly<T> = keyof DataPropertiesOnly<T>,
+> = K extends string | number
 	? NonNullable<DataPropertiesOnly<T>[K]> extends object
-		? NonNullable<DataPropertiesOnly<T>[K]> extends Array<unknown>
+		? NonNullable<DataPropertiesOnly<T>[K]> extends Array<unknown> | PathLeaf
 			? K
-			: K | `${K}.${PathImpl<NonNullable<DataPropertiesOnly<T>[K]>> & string}`
+			: Seen["length"] extends MaxPathDepth
+				? K
+				: IsTypeInList<NonNullable<DataPropertiesOnly<T>[K]>, Seen> extends true
+					? K
+					:
+							| K
+							| `${K}.${PathImpl<
+									PathStep<NonNullable<DataPropertiesOnly<T>[K]>>,
+									[...Seen, NonNullable<DataPropertiesOnly<T>[K]>]
+							  > &
+									(string | number)}`
 		: K
 	: never;
 
 /**
  * Type representing valid dot-notation paths through class data properties.
+ *
+ * A path continues into a read-only array or tuple by its elements (`"lines.0"`, `"lines.0.sku"`),
+ * not its methods. It does not continue into a mutable array, into a built-in value such as `Date`, `Map` or `Set`,
+ * or back into a class it already passed through: for `class TreeNode { parent?: TreeNode }`
+ * the paths are `"parent"` and the other root keys, not `"parent.parent"`.
+ *
  * @template T - The class type
  */
 export type ClassPath<T> = PathImpl<T>;
 
 /**
- * Helper type to get the value at a specific path in a class, handling optional properties.
- * Only considers data properties (excludes methods).
- * @template T - The class type
- * @template P - The path string
- * @internal
- */
-export type ClassPathValue<T, P> = P extends keyof DataPropertiesOnly<T>
-	? DataPropertiesOnly<T>[P]
-	: P extends `${infer K}.${infer Rest}`
-		? K extends keyof DataPropertiesOnly<T>
-			? ClassPathValue<NonNullable<DataPropertiesOnly<T>[K]>, Rest>
-			: never
-		: never;
-
-/**
- * Type-safe builder specifically designed for classes.
- * This builder automatically instantiates the target class and provides:
- * - Compile-time validation that works with class methods
- * - Automatic runtime validation of nested class instances
- * - Preservation of decorators and class methods
- *
- * Example usage:
- * ```typescript
- * class Person {
- *   name!: string;
- *   age!: number;
- *   email?: string;
- *
- *   constructor(data?: Partial<Person>) {
- *     if (data) Object.assign(this, data);
- *   }
- *
- *   greet() { return `Hello, I'm ${this.name}`; }
- * }
- *
- * const builder = new CeriosClassBuilder(Person);
- * const person = builder
- *   .setProperty('name', 'John')
- *   .setProperty('age', 30)
- *   .build();
- * ```
- *
- * @template T - The class type being built
- */
-/**
  * Merged declaration giving every `CeriosClassBuilder` the phantom target marker, so
- * `ClassBuilderWith<this, K>` can resolve what the builder builds. Adds no runtime members.
+ * `BuilderWith<this, K>` can resolve what the builder builds. Adds no runtime members.
  */
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging -- phantom type-only marker, no runtime members
-export interface CeriosClassBuilder<T extends object> extends BuilderTargetMarker<T> {}
+export interface CeriosClassBuilder<T extends object> extends BuilderTargetMarker<T, WritableDataProperties<T>> {}
 
 /**
- * @deprecated Will be removed in the next major version. Migrate to `CeriosClassAutoBuilder(Class)`,
- * which generates every setter automatically with the same compile-time safety — see
- * MIGRATION.md for a per-feature guide (including how a director replaces `setNestedProperty`).
+ * What a class builder holds: the object builder's state plus the class it builds.
+ * @internal
  */
-export class CeriosClassBuilder<T extends object> {
+export interface ClassBuilderState<T extends object> extends BuilderState<T> {
 	/**
-	 * Optional static template defining which data properties are required.
-	 * Subclasses can set this to specify required fields, which will be preserved
-	 * when calling clearOptionalProperties().
+	 * The class to instantiate when building. With `construct` it may have any constructor
+	 * shape, abstract included; it is then only used for `instanceof` and the getter-only guard.
+	 */
+	readonly classConstructor: ClassConstructor<T>;
+	/** Makes the instance instead of `new classConstructor(data)`, when the builder was given one. */
+	readonly construct: ClassConstructFunction<T> | undefined;
+}
+
+/**
+ * The runtime base of {@link CeriosClassAutoBuilder}: the validation, copy-on-write and build
+ * logic of a class builder. Not exported from the package; the generated setters and the
+ * public API types live in `cerios-class-auto-builder.ts`.
+ *
+ * Holds no state of its own and has no internal members: the state is kept by
+ * `builder-state.ts` and the helpers are module functions, so every name on a builder is either
+ * a public method or free for a generated setter.
+ *
+ * @internal
+ */
+export abstract class CeriosClassBuilder<T extends object> {
+	/**
+	 * Sets one data property; every generated setter calls this.
 	 *
-	 * @deprecated Prefer passing required fields via subclass constructor and `super(...)`
-	 * or setting them at runtime with `setRequiredFields()`.
-	 *
-	 * @example
-	 * ```typescript
-	 * class PersonBuilder extends CeriosClassBuilder<Person> {
-	 *   static requiredDataProperties = ['name', 'age'] as const;
-	 * }
-	 * ```
+	 * @param key - The data property to set
+	 * @param value - Its value, copied on the way in
+	 * @returns A new builder with the property set
+	 * @throws {CeriosBuilderError} If the key is `__proto__`, or a getter-only accessor on a
+	 * builder without `construct`
 	 */
-	static requiredDataProperties?: ReadonlyArray<string>;
-
-	/**
-	 * The class constructor to instantiate when building.
-	 * @private
-	 */
-	private readonly _classConstructor: ClassConstructor<T>;
-
-	/**
-	 * The current partial state of the object being built.
-	 * @private
-	 */
-	protected readonly _actual: Partial<T>;
-
-	/**
-	 * Custom validators that run during build.
-	 * @private
-	 */
-	private _validators: Array<(obj: Partial<T>) => boolean | string> = [];
-
-	/**
-	 * Instance-level required fields that can be populated dynamically.
-	 * This allows adding required fields at runtime via the setRequiredFields method.
-	 * @private
-	 */
-	private _requiredFields: Set<string> = new Set();
-
-	/**
-	 * Creates a new class builder instance.
-	 * @param classConstructor - The class constructor to use for building
-	 * @param data - Optional initial data
-	 * @param _validators - Optional array of validators to preserve across instances
-	 * @param _requiredFields - Optional required fields to preserve across instances
-	 */
-	protected constructor(
-		classConstructor: ClassConstructor<T>,
-		data: Partial<T> = {},
-		_validators?: Array<(obj: Partial<T>) => boolean | string>,
-		_requiredFields?: ReadonlyArray<ClassPath<T>> | Set<string>,
-	) {
-		// Seed data bypasses `setProperty`, so it needs the same getter-only guard here.
-		for (const key of Object.keys(data)) {
-			assertNotGetterOnly(classConstructor, key);
-		}
-		this._classConstructor = classConstructor;
-		this._actual = data;
-		if (_validators) {
-			this._validators = [..._validators];
-		}
-		if (_requiredFields) {
-			this._requiredFields =
-				_requiredFields instanceof Set ? new Set(_requiredFields) : new Set([..._requiredFields] as string[]);
-		}
-	}
-
-	/**
-	 * Gets the class constructor for this builder.
-	 *
-	 * Protected rather than private so `instantiateBuilder` overrides can read it from the
-	 * instance instead of capturing it, which is what lets the class auto builder's runtime
-	 * class hold no per-factory-call state.
-	 */
-	protected getClassConstructor(): ClassConstructor<T> {
-		return this._classConstructor;
-	}
-
-	/**
-	 * Creates a new instance of the builder with updated data.
-	 * Subclasses can override this to return the correct subclass type.
-	 * @private
-	 */
-	private createBuilder(data: Partial<T>): this {
-		return this.instantiateBuilder(data, this._validators, this._requiredFields);
-	}
-
-	/**
-	 * Runs both runtime checks, throwing on the first failure.
-	 *
-	 * The single copy of what used to be an identical nine-line block in all six validating
-	 * build variants. Centralising it is what lets the thrown error name the method the
-	 * caller actually invoked instead of always saying "build".
-	 *
-	 * @param methodName - The build variant being run, used in the error message
-	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
-	 */
-	private assertValid(methodName: string): void {
-		const missing = this.validateRequiredFields();
-		if (missing.length > 0) {
-			throw new CeriosBuilderError(
-				`Missing required fields: ${missing.join(", ")}. Please set these fields before calling ${methodName}.`,
-				missing,
-				[],
-			);
-		}
-
-		const validationErrors = this.runValidators();
-		if (validationErrors.length > 0) {
-			throw new CeriosBuilderError(`Validation failed: ${validationErrors.join("; ")}`, [], validationErrors);
-		}
-	}
-
-	/**
-	 * Instantiates the target class from the current state.
-	 *
-	 * The single copy of what used to be an identical eight-line block in all eight build
-	 * variants. Values the constructor derived from the data are left alone; the rest are
-	 * assigned afterwards, per key - see `shouldAssign`.
-	 */
-	private instantiate(): T {
-		const ctor = this.getClassConstructor();
-		// Cloned first: handing `this._actual` to the constructor made the built instance
-		// alias the builder's own nested state, so mutating the result mutated the builder -
-		// and `buildDeepFrozen()` froze the builder in place, silently dropping every later
-		// write. The object builder does the same through `snapshot()`.
-		const data = deepClone(this._actual);
-		const instance: T = new ctor(data);
-
-		// The write-path guards keep getter-only accessor keys out of the state; filtering
-		// here as well keeps [[Set]] from ever reaching a get-only accessor (which throws a
-		// bare TypeError) should a future write path miss the guard.
-		const getterOnly = getterOnlyKeys(ctor);
-		const dataKeys = Object.keys(data).filter((key) => !getterOnly.has(key)) as (keyof T)[];
-		for (const key of dataKeys) {
-			if (shouldAssign(ctor, instance, data, key)) {
-				(instance as Partial<T>)[key] = data[key];
-			}
-		}
-
-		return instance;
-	}
-
-	/**
-	 * The single construction seam used by every copy-on-write method.
-	 *
-	 * By default this calls the subclass constructor with the internal 4-argument shape,
-	 * which requires the subclass to accept it. Subclasses whose constructor has a
-	 * different signature - such as the class auto builders, where users write
-	 * `constructor(data?)` - override this to build the copy without invoking a
-	 * constructor at all.
-	 *
-	 * @param data - The state for the new builder
-	 * @param validators - Validators to carry over
-	 * @param requiredFields - Required fields to carry over
-	 * @returns A new builder instance of the same concrete type
-	 */
-	protected instantiateBuilder(
-		data: Partial<T>,
-		validators: Array<(obj: Partial<T>) => boolean | string>,
-		requiredFields: ReadonlyArray<ClassPath<T>> | Set<string>,
-	): this {
-		const BuilderClass = this.constructor as new (
-			classConstructor: ClassConstructor<T>,
-			data: Partial<T>,
-			validators?: Array<(obj: Partial<T>) => boolean | string>,
-			requiredFields?: ReadonlyArray<ClassPath<T>> | Set<string>,
-		) => this;
-		return new BuilderClass(this._classConstructor, data, validators, requiredFields);
-	}
-
-	/**
-	 * Sets a property value and returns a new builder instance with updated type state.
-	 * @template K - The property key being set
-	 * @param key - The property key to set
-	 * @param value - The value to assign to the property
-	 * @returns A new builder instance with the property set
-	 * @protected
-	 */
-	protected setProperty<K extends keyof DataPropertiesOnly<T>>(
+	setProperty<K extends keyof DataPropertiesOnly<T>>(
 		key: K,
 		value: DataPropertiesOnly<T>[K],
-	): InternalClassBuilderStep<this, T, K>;
-	/**
-	 * Fallback overload for generic subclass scenarios where TypeScript cannot
-	 * resolve `keyof DataPropertiesOnly<T>` from a literal key.
-	 * This keeps fluent APIs ergonomic in shared generic base builders.
-	 * @protected
-	 */
-	protected setProperty<K extends keyof T & string>(key: K, value: T[K]): InternalClassBuilderStep<this, T, K>;
-	protected setProperty<K extends keyof DataPropertiesOnly<T>>(
-		key: K,
-		value: DataPropertiesOnly<T>[K],
-	): InternalClassBuilderStep<this, T, K>;
-	protected setProperty<K extends keyof T & string>(key: K, value: T[K]): InternalClassBuilderStep<this, T, K> {
+	): BuilderWithProperty<this, T, K & keyof T> {
 		assertSafeKey(key);
-		assertNotGetterOnly(this.getClassConstructor(), key);
-		const newBuilder = this.createBuilder({
-			...this._actual,
-			[key]: value,
+		const state = classState<T>(this);
+		// With `construct` nothing is assigned to the instance, so a value for a getter is just a
+		// value handed to `construct`.
+		if (state.construct === undefined) {
+			assertNotGetterOnly(state.classConstructor, key);
+		}
+		const data = {
+			...state.data,
+			// Copied on the way in: the caller keeps the original, and changing it later must
+			// not change what this builder builds.
+			[key]: deepClone(value),
+		};
+		return forkBuilder<this, ClassBuilderState<T>>(this, { data }) as BuilderWithProperty<this, T, K & keyof T>;
+	}
+
+	/**
+	 * Sets the runtime-validated required field paths. Copy-on-write, like every method here.
+	 *
+	 * @param fields - Dot-notation paths, or an exhaustive {@link RequiredFieldsRecord}
+	 * @returns A new builder with these required fields
+	 */
+	setRequiredFields(
+		fields: ReadonlyArray<ClassPath<T>> | RequiredFieldsRecord<DataPropertiesOnly<T>, WritableDataProperties<T>>,
+	): this {
+		return forkBuilder<this, ClassBuilderState<T>>(this, { requiredFields: new Set<string>(toRequiredPaths(fields)) });
+	}
+
+	/**
+	 * Adds a custom validator that runs during build, before the class is instantiated. It
+	 * receives the collected values and returns `true` when valid, `false` or an error message
+	 * when not; a validator that throws counts as failed.
+	 *
+	 * @param validator - Function that validates the collected values
+	 * @returns A new builder with the validator added
+	 */
+	addValidator(validator: StoredValidator<T>): this {
+		assertValidator(validator, "addValidator");
+		return forkBuilder<this, ClassBuilderState<T>>(this, {
+			validators: [...classState<T>(this).validators, validator],
 		});
-		return newBuilder as InternalClassBuilderStep<this, T, K>;
 	}
 
 	/**
-	 * Sets multiple properties at once.
-	 * @template K - The property keys being set
-	 * @param props - Object with properties to set
-	 * @returns A new builder instance with the properties set
-	 * @protected
+	 * Adds a validator that checks the built instance.
+	 *
+	 * A validator added with `addValidator()` runs before the class is instantiated and
+	 * receives the values collected so far, so it cannot call a method, read a getter, or see
+	 * anything the constructor derives. This one runs afterwards, on the instance the build
+	 * method is about to return, in the build variants that validate at runtime, after the
+	 * required-field check and the `addValidator()` validators have passed.
+	 *
+	 * @param validator - Function that validates the built instance
+	 * @returns A new builder with the validator added
+	 * @throws {CeriosBuilderError} From the build method, if the validator does not return `true`
 	 */
-	protected setProperties<K extends keyof DataPropertiesOnly<T>>(
-		props: Pick<DataPropertiesOnly<T>, K>,
-	): InternalClassBuilderStep<this, T, K> {
-		for (const key of Object.keys(props)) {
-			assertSafeKey(key);
-			assertNotGetterOnly(this.getClassConstructor(), key);
-		}
-		const newBuilder = this.createBuilder({
-			...this._actual,
-			...props,
+	addInstanceValidator(validator: (instance: T) => boolean | string): this {
+		assertValidator(validator, "addInstanceValidator");
+		// Kept in the same list as the `addValidator()` validators, behind a wrapper that is
+		// marked as running on the instance. The wrapper is new on every call, so the caller's
+		// own function is never marked and can still be passed to `addValidator()` as well.
+		const onInstance = (instance: Partial<T>): boolean | string => validator(instance as T);
+		// The failure message names the validator ("Validator #0 (isAdult) returned false").
+		Object.defineProperty(onInstance, "name", { value: validator.name, configurable: true });
+		INSTANCE_VALIDATORS.add(onInstance);
+		return forkBuilder<this, ClassBuilderState<T>>(this, {
+			validators: [...classState<T>(this).validators, onInstance],
 		});
-		return newBuilder as InternalClassBuilderStep<this, T, K>;
 	}
 
 	/**
-	 * Sets a deeply nested property value and returns a new builder instance with updated type state.
-	 * This method uses dot notation to set nested properties in a type-safe way.
-	 * Only supports data properties (excludes methods).
+	 * Removes an optional data property from the builder.
 	 *
-	 * @template P - The property path (e.g., "address.city")
-	 * @param path - The dot-notation path to the property
-	 * @param value - The value to assign to the nested property
-	 * @returns A new builder instance with the nested property set
-	 * @protected
-	 *
-	 * @example
-	 * ```typescript
-	 * class Address {
-	 *   street!: string;
-	 *   city!: string;
-	 * }
-	 * class Person {
-	 *   name!: string;
-	 *   address!: Address;
-	 * }
-	 * const builder = new CeriosClassBuilder(Person);
-	 * const person = builder
-	 *   .setNestedProperty('address.city', 'New York')
-	 *   .build();
-	 * ```
+	 * @param key - The optional property to remove
+	 * @returns A new builder without the property
 	 */
-	protected setNestedProperty<P extends ClassPath<T>>(
-		path: P,
-		value: ClassPathValue<T, P>,
-	): InternalClassBuilderStep<this, T, P> {
-		assertSafePath(path as string);
-		const keys = (path as string).split(".");
-		// Only the root key lands on the target class; deeper segments live on nested values.
-		assertNotGetterOnly(this.getClassConstructor(), keys[0]);
-		const newActual = deepClone(this._actual);
-
-		let current = newActual as Record<string, unknown>;
-		for (let i = 0; i < keys.length - 1; i++) {
-			const key = keys[i];
-			const existing = current[key];
-			if (!(key in current) || typeof existing !== "object" || existing === null) {
-				current[key] = {};
-			}
-			// No clone here: `newActual` is already a fresh deep clone, so `existing` is
-			// private to this builder. Re-cloning made the cost O(depth x size).
-			current = current[key] as Record<string, unknown>;
-		}
-
-		current[keys[keys.length - 1]] = value;
-
-		const newBuilder = this.createBuilder(newActual);
-		return newBuilder as InternalClassBuilderStep<this, T, P>;
-	}
-
-	/**
-	 * Sets the required fields for this builder instance.
-	 * This allows you to dynamically define which fields are required.
-	 *
-	 * @param fields - Array of dot-notation paths to required fields
-	 * @returns The builder instance for chaining
-	 *
-	 * @example
-	 * ```typescript
-	 * const builder = PersonBuilder.create()
-	 *   .setRequiredFields(['name', 'age'])
-	 *   .setProperty('name', 'John')
-	 *   .setProperty('age', 30)
-	 *   .buildWithoutCompileTimeValidation();
-	 * ```
-	 */
-	setRequiredFields(fields: ReadonlyArray<ClassPath<T>> | RequiredFieldsRecord<DataPropertiesOnly<T>>): this {
-		return this.instantiateBuilder(this._actual, this._validators, new Set(toRequiredPaths(fields)));
-	}
-
-	/**
-	 * Gets the combined required fields from both the static template and instance-level fields.
-	 * If instance-level fields are set via setRequiredFields(), they are combined with static fields.
-	 * @private
-	 */
-	private getRequiredTemplate(): ReadonlyArray<string> {
-		const ctor = this.constructor as typeof CeriosClassBuilder;
-		const staticFields = ctor.requiredDataProperties ?? [];
-		const instanceFields = Array.from(this._requiredFields);
-
-		// If instance fields are explicitly set and not empty, combine with static
-		// Otherwise just use static fields
-		if (instanceFields.length > 0) {
-			return [...new Set([...staticFields, ...instanceFields])];
-		}
-		return staticFields;
-	}
-
-	/**
-	 * Validates that all fields in the required template have been set.
-	 * @private
-	 */
-	private validateRequiredFields(): string[] {
-		const requiredPaths = this.getRequiredTemplate();
-		const missing: string[] = [];
-		// Mirrors `missing` so the duplicate check below is O(1) instead of a linear scan.
-		const seen = new Set<string>();
-
-		for (const path of requiredPaths) {
-			const keys = path.split(".");
-			let current: unknown = this._actual;
-
-			for (let i = 0; i < keys.length; i++) {
-				const key = keys[i];
-				if (current === null || current === undefined || typeof current !== "object" || !(key in current)) {
-					missing.push(path);
-					seen.add(path);
-					break;
-				}
-				current = (current as Record<string, unknown>)[key];
-			}
-
-			// Check if the final value is null or undefined
-			if (current === null || current === undefined) {
-				if (!seen.has(path)) {
-					missing.push(path);
-					seen.add(path);
-				}
-			}
-		}
-
-		return missing;
-	}
-
-	/**
-	 * Adds a custom validator function that will be executed during build.
-	 * Validators can return true for valid, false for invalid, or a string error message.
-	 * Multiple validators can be added and all will be checked.
-	 *
-	 * @param validator - Function that validates the partial object
-	 * @returns The builder instance for chaining
-	 *
-	 * @example
-	 * ```typescript
-	 * const builder = PersonBuilder.create()
-	 *   .addValidator(obj => obj.age ? obj.age >= 18 : 'Age must be 18 or older')
-	 *   .addValidator(obj => obj.email?.includes('@') || 'Invalid email format')
-	 *   .setProperty('age', 20)
-	 *   .setProperty('email', 'user@example.com')
-	 *   .build();
-	 * ```
-	 */
-	addValidator(validator: (obj: Partial<T>) => boolean | string): this {
-		return this.instantiateBuilder(this._actual, [...this._validators, validator], this._requiredFields);
-	}
-
-	/**
-	 * Runs all custom validators and returns any error messages.
-	 * @private
-	 */
-	private runValidators(): string[] {
-		return runValidatorsAgainst(this._validators, this._actual);
-	}
-
-	/**
-	 * Removes an optional property from the builder.
-	 * Only works with optional data properties (those that can be undefined).
-	 * Methods are automatically excluded.
-	 *
-	 * @template K - The optional property key to remove
-	 * @param key - The property key to remove
-	 * @returns A new builder instance without the specified property
-	 *
-	 * @example
-	 * ```typescript
-	 * class Person {
-	 *   name!: string;
-	 *   email?: string;
-	 * }
-	 * const builder = PersonBuilder.create()
-	 *   .setProperty('name', 'John')
-	 *   .setProperty('email', 'john@example.com')
-	 *   .removeOptionalProperty('email');
-	 * // Email is now removed from the builder
-	 * ```
-	 */
-	removeOptionalProperty<K extends OptionalKeys<DataPropertiesOnly<T>>>(key: K): this {
-		const newData = { ...this._actual };
-		delete newData[key as keyof T];
-		return this.createBuilder(newData);
+	removeOptionalProperty<K extends OptionalKeys<WritableDataProperties<T>>>(key: K): this {
+		const data = { ...classState<T>(this).data };
+		delete data[key as keyof T];
+		return forkBuilder<this, ClassBuilderState<T>>(this, { data });
 	}
 
 	/**
@@ -914,266 +487,230 @@ export class CeriosClassBuilder<T extends object> {
 	 *
 	 * The returned builder can no longer use the compile-time-validated build variants
 	 * (`build()`, `buildFrozen()`, ...); use `buildUnsafe()` or `buildPartial()` instead.
-	 * Setting the property again on the returned builder does not lift that restriction -
-	 * build from the builder you had before the removal instead.
 	 *
-	 * @template K - The required property key to remove
-	 * @param key - The property key to remove
-	 * @returns A new builder instance without the specified property
-	 *
-	 * @example
-	 * ```typescript
-	 * const withoutName = PersonBuilder.create()
-	 *   .setProperty('name', 'John')
-	 *   .setProperty('age', 30)
-	 *   .removeRequiredProperty('name')
-	 *   .buildUnsafe();
-	 * ```
+	 * @param key - The required property to remove
+	 * @returns A new builder without the property
 	 */
-	removeRequiredProperty<K extends RequiredKeys<DataPropertiesOnly<T>>>(key: K): this & RemovedRequiredProperties<K> {
-		const newData = { ...this._actual };
-		delete newData[key as keyof T];
-		return this.createBuilder(newData);
+	removeRequiredProperty<K extends RequiredKeys<WritableDataProperties<T>>>(
+		key: K,
+	): this & RemovedRequiredProperties<K> {
+		const data = { ...classState<T>(this).data };
+		delete data[key as keyof T];
+		return forkBuilder<this, ClassBuilderState<T>>(this, { data });
 	}
 
 	/**
-	 * Clears all optional properties from the builder, keeping only required data properties.
-	 * Uses the combined required-field template from static defaults and instance-level fields.
-	 * If no required fields are configured, all properties are cleared.
+	 * Removes every data property that is not one of the builder's runtime required fields. A
+	 * nested required path keeps its whole root property.
 	 *
-	 * @returns A new builder instance with only required properties
-	 *
-	 * @example
-	 * ```typescript
-	 * class Person {
-	 *   name!: string;      // required
-	 *   age!: number;       // required
-	 *   email?: string;     // optional
-	 *   phone?: string;     // optional
-	 * }
-	 * class PersonBuilder extends CeriosClassBuilder<Person> {
-	 *   static requiredDataProperties = ['name', 'age'] as const;
-	 * }
-	 * const builder = PersonBuilder.create()
-	 *   .setProperty('name', 'John')
-	 *   .setProperty('age', 30)
-	 *   .setProperty('email', 'john@example.com')
-	 *   .setProperty('phone', '555-1234')
-	 *   .clearOptionalProperties();
-	 * // Only name and age are preserved, email and phone are cleared
-	 * ```
+	 * @returns A new builder holding only the configured required fields
+	 * @throws {CeriosBuilderError} with code `REQUIRED_FIELDS_NOT_CONFIGURED` when the builder has
+	 * no configured required fields
 	 */
 	clearOptionalProperties(): this {
+		const state = classState<T>(this);
 		// Keep only properties in the required list; a nested path keeps its root object.
-		return this.createBuilder(pickRequiredRoots(this._actual, this.getRequiredTemplate()));
+		return forkBuilder<this, ClassBuilderState<T>>(this, { data: pickRequiredRoots(state.data, state.requiredFields) });
 	}
 
 	/**
-	 * Adds a value to an array property.
-	 * @template K - The array property key
-	 * @template V - The array element type
-	 * @param key - The array property key
-	 * @param value - The value to add to the array
-	 * @returns A new builder instance with the value added
-	 */
-	addToArrayProperty<
-		K extends {
-			[P in keyof DataPropertiesOnly<T>]: NonNullable<DataPropertiesOnly<T>[P]> extends Array<unknown> ? P : never;
-		}[keyof DataPropertiesOnly<T>],
-		V extends (DataPropertiesOnly<T>[K] extends Array<infer U>
-			? U
-			: DataPropertiesOnly<T>[K] extends Array<infer U> | undefined
-				? U
-				: never),
-	>(key: K, value: V): InternalClassBuilderStep<this, T, K> {
-		assertSafeKey(key);
-		assertNotGetterOnly(this.getClassConstructor(), key);
-		const currentArray = (this._actual[key as keyof T] as Array<V> | undefined) ?? [];
-		const newBuilder = this.createBuilder({
-			...this._actual,
-			[key]: [...currentArray, value],
-		});
-		return newBuilder as InternalClassBuilderStep<this, T, K>;
-	}
-
-	/**
-	 * Builds the final class instance with compile-time and runtime validation.
-	 * - Compile-time: TypeScript enforces all data properties are set
-	 * - Runtime: Validates required fields and custom validators
+	 * Builds the class instance with compile-time and runtime validation.
 	 *
 	 * @returns The fully built and validated class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
-	build<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
-		const builder = asClassBuilder<T>(this);
-		builder.assertValid("build");
-
-		const instance = builder.instantiate();
-		return instance;
+	build<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): T {
+		return instantiate<T>(this, "build");
 	}
 
 	/**
-	 * Builds the final class instance with only compile-time validation, skipping runtime checks.
-	 * Use this when you want TypeScript safety but need to skip runtime validation for performance.
-	 *
-	 * - Compile-time: TypeScript enforces all data properties are set
-	 * - Runtime: No validation
+	 * Builds the class instance with only compile-time validation, skipping runtime checks.
 	 *
 	 * @returns The fully built class instance
 	 */
-	buildWithoutRuntimeValidation<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
-		const instance = asClassBuilder<T>(this).instantiate();
-		return instance;
+	buildWithoutRuntimeValidation<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): T {
+		return instantiate<T>(this);
 	}
 
 	/**
-	 * Builds the final class instance with only runtime validation, skipping compile-time checks.
-	 * Use this when building from external data where compile-time checks aren't possible.
-	 *
-	 * - Compile-time: No TypeScript enforcement
-	 * - Runtime: Validates required fields and custom validators
+	 * Builds the class instance with only runtime validation, skipping compile-time checks.
 	 *
 	 * @returns The fully built class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
 	buildWithoutCompileTimeValidation(): T {
-		this.assertValid("buildWithoutCompileTimeValidation");
-
-		const instance = this.instantiate();
-		return instance;
+		return instantiate<T>(this, "buildWithoutCompileTimeValidation");
 	}
 
 	/**
 	 * Builds the class instance without any validation.
-	 * Use only when you're certain the object is valid.
 	 *
 	 * @returns The built class instance (may be incomplete)
 	 */
 	buildUnsafe(): T {
-		const instance = this.instantiate();
-		return instance;
+		return instantiate<T>(this);
 	}
 
 	/**
 	 * Builds a partial object (may not have all required fields).
 	 *
-	 * @returns The partially built object
+	 * @returns A copy of the values set so far
 	 */
 	buildPartial(): Partial<T> {
 		// Deep-copied, not returned live: a shallow spread still let a caller reach into a
 		// nested object and mutate the builder through it.
-		return deepClone(this._actual);
+		return deepCloneState(classState<T>(this).data);
 	}
 
 	/**
-	 * Builds and freezes the class instance (shallow freeze).
+	 * Builds and shallowly freezes the class instance.
 	 *
 	 * @returns The frozen class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
-	buildFrozen<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): Readonly<T> {
-		const builder = asClassBuilder<T>(this);
-		builder.assertValid("buildFrozen");
-
-		const instance = builder.instantiate();
-		return Object.freeze(instance);
+	buildFrozen<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): Readonly<T> {
+		return Object.freeze(instantiate<T>(this, "buildFrozen"));
 	}
 
 	/**
 	 * Builds and deeply freezes the class instance.
 	 *
 	 * @returns The deeply frozen class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
-	buildDeepFrozen<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): DeepReadonly<T> {
-		const builder = asClassBuilder<T>(this);
-		builder.assertValid("buildDeepFrozen");
-
-		const instance = builder.instantiate();
-		return deepHarden(instance, "freeze") as DeepReadonly<T>;
+	buildDeepFrozen<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): DeepReadonly<T> {
+		return deepHarden(instantiate<T>(this, "buildDeepFrozen"), "freeze") as DeepReadonly<T>;
 	}
 
 	/**
-	 * Builds and seals the class instance (shallow freeze).
+	 * Builds and shallowly seals the class instance.
 	 *
 	 * @returns The sealed class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
-	buildSealed<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
-		const builder = asClassBuilder<T>(this);
-		builder.assertValid("buildSealed");
-
-		const instance = builder.instantiate();
-		return Object.seal(instance);
+	buildSealed<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): T {
+		return Object.seal(instantiate<T>(this, "buildSealed"));
 	}
 
 	/**
 	 * Builds and deeply seals the class instance.
 	 *
 	 * @returns The deeply sealed class instance
-	 * @throws {Error} If required fields are missing or validation fails
+	 * @throws {CeriosBuilderError} If a required field is missing or a validator fails
 	 */
-	buildDeepSealed<Self>(this: BuildableThis<Self, InternalClassBrand<WritableDataProperties<T>>>): T {
-		const builder = asClassBuilder<T>(this);
-		builder.assertValid("buildDeepSealed");
-
-		const instance = builder.instantiate();
-		return deepHarden(instance, "seal");
+	buildDeepSealed<Self>(this: BuildableThis<Self, InternalBuilderBrand<WritableDataProperties<T>>>): T {
+		return deepHarden(instantiate<T>(this, "buildDeepSealed"), "seal");
 	}
 
 	/**
-	 * Creates a new builder instance from an existing class instance.
-	 * This is useful for creating builders from existing instances to modify them.
+	 * Creates an independent copy of the builder.
 	 *
-	 * @param classConstructor - The class constructor to use
-	 * @param instance - The existing class instance to create a builder from
-	 * @returns A new builder instance initialized with the instance's data
-	 *
-	 * @example
-	 * ```typescript
-	 * const existingPerson = new Person({ name: 'John', age: 30 });
-	 * const builder = PersonBuilder.from(Person, existingPerson);
-	 * const updated = builder.setProperty('age', 31).build();
-	 * ```
-	 */
-	static from<T extends object, B extends new (classConstructor: ClassConstructor<T>, data: Partial<T>) => unknown>(
-		this: B,
-		classConstructor: ClassConstructor<T>,
-		instance: T,
-	): InstanceType<B> {
-		const clonedData = deepClone(instance);
-		return new this(classConstructor, clonedData) as InstanceType<B>;
-	}
-
-	/**
-	 * Creates a clone of the current builder instance.
-	 * The clone has the same state but is independent - changes to one won't affect the other.
-	 *
-	 * @returns A new builder instance with the same state
-	 *
-	 * @example
-	 * ```typescript
-	 * const builder1 = PersonBuilder.create().setProperty('name', 'John');
-	 * const builder2 = builder1.clone();
-	 * // builder2 is independent of builder1
-	 * ```
+	 * @returns A new builder with the same state
 	 */
 	clone(): this {
-		const clonedData = deepClone(this._actual);
-		return this.createBuilder(clonedData);
+		return forkBuilder<this, ClassBuilderState<T>>(this, { data: deepCloneState(classState<T>(this).data) });
 	}
 }
 
 /**
- * Recovers the builder inside a validated build variant.
- *
- * Those variants type their `this` parameter as {@link BuildableThis} - the receiver when
- * buildable, otherwise the error type - which hides the class members from the method body.
- * The runtime value is always the builder itself. A module-level function rather than a
- * method: every runtime member of the builder has to be reserved for the auto builders.
- *
+ * The state of a class builder. Takes `unknown` because the validated build variants type
+ * their `this` as {@link BuildableThis}, which hides the class members.
  * @internal
  */
-function asClassBuilder<T extends object>(receiver: unknown): CeriosClassBuilder<T> {
-	return receiver as CeriosClassBuilder<T>;
+function classState<T extends object>(builder: unknown): ClassBuilderState<T> {
+	return stateOf<ClassBuilderState<T>>(builder);
+}
+
+/**
+ * Validates the seed data a class builder is constructed with and returns its initial state.
+ * Seed data bypasses `setProperty`, so it needs the same guards here:
+ * - An own `__proto__` key, as `JSON.parse` makes from untrusted input, is rejected. The data is
+ *   handed to the class's constructor, where `Object.assign(this, data)` would re-parent the
+ *   instance: no longer an instance of the class, with the attacker's properties inherited.
+ * - A getter-only accessor is rejected. A builder with `construct` skips this one, as
+ *   `setProperty` does: nothing is assigned to its instance.
+ *
+ * @throws {CeriosBuilderError} with code `UNSAFE_PROPERTY_KEY` or `READ_ONLY_ACCESSOR`
+ * @internal
+ */
+export function initialClassState<T extends object>(
+	classConstructor: ClassConstructor<T>,
+	data: Partial<T>,
+	requiredFields: ReadonlySet<string> | undefined,
+	validators: ReadonlyArray<StoredValidator<T>>,
+	construct: ClassConstructFunction<T> | undefined,
+): ClassBuilderState<T> {
+	if (Object.prototype.hasOwnProperty.call(data, "__proto__")) {
+		assertSafeKey("__proto__");
+	}
+	if (construct === undefined) {
+		for (const key of ownEnumerableKeys(data)) {
+			assertNotGetterOnly(classConstructor, key);
+		}
+	}
+	return { classConstructor, construct, data, requiredFields, validators };
+}
+
+/**
+ * Runs all custom validators except the instance validators, and returns any error messages.
+ * @internal
+ */
+function runValidators<T extends object>(state: ClassBuilderState<T>): ValidatorFailures {
+	// The instance validators wait for the instance; see `instantiate`.
+	const onInstance = (validator: StoredValidator<T>): boolean => INSTANCE_VALIDATORS.has(validator);
+	if (state.validators.every(onInstance)) {
+		return runValidatorsAgainst(state.validators, state.data, onInstance);
+	}
+	// A copy, not the live state: a validator that changes what it is given (sorting an
+	// array in place is enough) must not change the builder.
+	return runValidatorsAgainst(state.validators, deepCloneState(state.data), onInstance);
+}
+
+/**
+ * Instantiates the target class from the builder's state. Only the build variants that
+ * validate pass their name, and get every runtime check, in this order: the required fields,
+ * the validators, then the instance validators on the finished instance (before a frozen or
+ * sealed variant hardens it).
+ *
+ * A required field the builder did not set may still be supplied by the class, through a field
+ * initializer or its constructor. Such a field is looked up on the instance before it is
+ * reported as missing, so in that case only the class is constructed before the checks. If the
+ * constructor throws then, the missing fields are reported with its error as the cause: a
+ * constructor that cannot cope with absent data is the likely reason.
+ *
+ * @param builder - The builder being built
+ * @param validatedBy - The validating build variant being run, used in error messages
+ * @throws {CeriosBuilderError} If a required field is missing or a validator fails
+ * @internal
+ */
+function instantiate<T extends object>(builder: unknown, validatedBy?: string): T {
+	const state = classState<T>(builder);
+	if (validatedBy === undefined) {
+		return makeInstance(state);
+	}
+
+	const assertValid = (missing: ReadonlyArray<string>, missingCause?: { readonly error: unknown }): void =>
+		throwIfInvalid(validatedBy, missing, () => runValidators(state), missingCause);
+
+	const notSetOnBuilder = findMissingRequiredFields(state.data, [...(state.requiredFields ?? [])]);
+	let instance: T;
+	if (notSetOnBuilder.length === 0) {
+		assertValid([]);
+		instance = makeInstance(state);
+	} else {
+		try {
+			instance = makeInstance(state);
+		} catch (error) {
+			assertValid(notSetOnBuilder, { error });
+			throw error;
+		}
+		assertValid(findMissingRequiredFields(instance, notSetOnBuilder));
+	}
+
+	if (state.validators.some((validator) => INSTANCE_VALIDATORS.has(validator))) {
+		throwIfInvalid(validatedBy, [], () =>
+			runValidatorsAgainst(state.validators, instance, (validator) => !INSTANCE_VALIDATORS.has(validator)),
+		);
+	}
+	return instance;
 }

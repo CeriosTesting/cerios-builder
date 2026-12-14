@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
-import { BuilderComposerFromFactory, BuilderWith, CeriosBuilder } from "../../src/cerios-builder";
+import { BuilderComposerFromFactory, BuilderWith } from "../../src/cerios-builder";
 
 type Address = { street: string; city: string; country: string };
 type Contact = { email: string };
@@ -186,31 +186,5 @@ describe("BuilderWith", () => {
 	it("brands the root key when a method sets a nested value", () => {
 		const customer = CustomerBuilder.create().id("1").asVip().withCompleteAddress().withNote("deep").build();
 		expect(customer.meta).toEqual({ note: "deep", source: "manual" });
-	});
-
-	it("still resolves for hand-written CeriosBuilder subclasses", () => {
-		class PlainAddressBuilder extends CeriosBuilder<Address> {
-			static create(): PlainAddressBuilder {
-				return new PlainAddressBuilder({});
-			}
-			static createWithDefaults(): BuilderWith<PlainAddressBuilder, "country"> {
-				return PlainAddressBuilder.create().country("NL");
-			}
-			country(value: string): BuilderWith<this, "country"> {
-				return this.setProperty("country", value);
-			}
-			street(value: string): BuilderWith<this, "street"> {
-				return this.setProperty("street", value);
-			}
-			city(value: string): BuilderWith<this, "city"> {
-				return this.setProperty("city", value);
-			}
-		}
-
-		const address = PlainAddressBuilder.createWithDefaults().street("Main St").city("Rotterdam").build();
-		expect(address).toEqual({ country: "NL", street: "Main St", city: "Rotterdam" });
-
-		// @ts-expect-error - city missing
-		PlainAddressBuilder.createWithDefaults().street("Main St").build();
 	});
 });

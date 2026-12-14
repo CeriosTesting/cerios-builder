@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import type { InternalBuilderBrand } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import { DataPropertiesOnly, InternalClassBrand } from "../../src/cerios-class-builder";
+import { DataPropertiesOnly } from "../../src/cerios-class-builder";
 
 class User {
 	id!: string;
@@ -22,7 +23,9 @@ class User {
 }
 
 class UserBuilder extends CeriosClassAutoBuilder(User) {
-	static requiredDataProperties: ReadonlyArray<string> = ["id", "name", "email"];
+	constructor(data?: Partial<User>) {
+		super(data, { requiredFields: ["id", "name", "email"] });
+	}
 
 	static create(): UserBuilder {
 		return new UserBuilder();
@@ -31,7 +34,7 @@ class UserBuilder extends CeriosClassAutoBuilder(User) {
 
 // The intersection with the brand marks all required data properties as set,
 // so the returned builder is buildable (id/name/email are the required ones).
-function complete(): UserBuilder & InternalClassBrand<DataPropertiesOnly<User>> {
+function complete(): UserBuilder & InternalBuilderBrand<DataPropertiesOnly<User>> {
 	return UserBuilder.create().id("1").name("John").email("john@example.com");
 }
 
@@ -108,9 +111,9 @@ describe("CeriosClassAutoBuilder build methods", () => {
 		expect(() => unsafe.buildFrozen()).toThrow("Missing required fields: name, email");
 	});
 
-	it("honours static requiredDataProperties without calling setRequiredFields", () => {
-		// The static list is the only source of required fields here - the builder never
-		// calls setRequiredFields().
+	it("honours the required fields from the constructor options without calling setRequiredFields", () => {
+		// The constructor options are the only source of required fields here - the builder
+		// never calls setRequiredFields().
 		const builder = UserBuilder.create().id("1").name("John");
 
 		expect(() => builder.buildWithoutCompileTimeValidation()).toThrow("Missing required fields: email");

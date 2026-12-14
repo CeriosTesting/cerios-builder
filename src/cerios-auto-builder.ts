@@ -1,17 +1,20 @@
-// oxlint-disable typescript/no-deprecated -- the runtime class extends the deprecated CeriosBuilder until its removal
 import {
+	BaseViewRemovalApi,
+	BaseViewSetProperty,
 	BuilderInit,
 	CommonAutoBuilderApi,
 	DirectSetterKey,
 	NonDistributive,
 	ReservedSetterName,
 	assertBuilderInit,
-	autoSetterHandler,
-	createBuilderCopy,
+	assertNoRemovedStatic,
+	deepCloneState,
+	throwRemovedConstructorArguments,
 	toRequiredPaths,
 } from "./auto-builder-core";
-import { CeriosBuilder, InternalBuilderBrand, InternalBuilderStep, Path } from "./cerios-builder";
-import { BuilderTargetMarker } from "./types";
+import { BuilderState, registerBuilder } from "./builder-state";
+import { BuilderWithProperty, CeriosBuilder, InternalBuilderBrand, Path } from "./cerios-builder";
+import { BuilderTargetMarker, IsSingleKey } from "./types";
 
 /**
  * The setter maps for T, with each setter accepting `V[K]`.
@@ -34,12 +37,12 @@ type SetterMaps<T extends object, V> = {
 	-readonly [K in keyof NonDistributive<T> as DirectSetterKey<K>]-?: <Self>(
 		this: Self,
 		value: V[K & keyof V],
-	) => InternalBuilderStep<Self, T, K & keyof T>;
+	) => BuilderWithProperty<Self, T, K & keyof T>;
 } & {
 	-readonly [K in keyof NonDistributive<T> as ReservedSetterName<K>]-?: <Self>(
 		this: Self,
 		value: V[K & keyof V],
-	) => InternalBuilderStep<Self, T, K & keyof T>;
+	) => BuilderWithProperty<Self, T, K & keyof T>;
 };
 
 /**
@@ -50,7 +53,7 @@ type SetterMaps<T extends object, V> = {
  * identifiers (e.g. `"content-type"`) are set with bracket access
  * (`builder["content-type"](value)`).
  *
- * Each setter returns a {@link InternalBuilderStep} so the phantom-brand compile-time
+ * Each setter returns a {@link BuilderWithProperty} so the phantom-brand compile-time
  * tracking accumulates exactly like a hand-written setter. Ctrl+Click on a setter
  * opens the property it sets.
  *
@@ -61,20 +64,40 @@ export type AutoSetters<T extends object> = SetterMaps<T, T>;
 /**
  * The public API shared by every auto builder instance.
  *
- * Deliberately omits the protected `setProperty`/`setProperties`/`setNestedProperty`/
- * `addToArrayProperty` helpers: an auto builder sets a whole root property through its
- * generated setter, and anything finer-grained (nested values, appending to arrays)
- * belongs in a custom method or a director that composes multiple builders.
+ * An auto builder sets a whole root property, through its generated setter or
+ * `setProperty`. Anything finer-grained (nested values, appending to arrays) belongs in a
+ * custom method or a director that composes multiple builders.
  *
  * @template T - The type being built
  */
 export interface AutoBuilderApi<T extends object>
-	extends BuilderTargetMarker<T>, CommonAutoBuilderApi<T, T, InternalBuilderBrand<T>, Path<T>> {}
+	extends BuilderTargetMarker<T>, CommonAutoBuilderApi<T, T, InternalBuilderBrand<T>, Path<T>> {
+	/**
+	 * Sets one property. Every generated setter calls this; call it yourself for a property
+	 * that has no generated setter (a symbol key, or a property named like a `Prop` setter
+	 * such as `buildProp`), or for a key computed in a custom method.
+	 *
+	 * Typed like a generated setter: the value must match the property's type, and the
+	 * property counts toward `build()`'s compile-time check. When `key` is a union of keys
+	 * (a variable typed `keyof T`), nothing is counted as set, because the compiler cannot
+	 * know which key was.
+	 *
+	 * @example
+	 * ```typescript
+	 * builder.setProperty(entityId, "e-1"); // a symbol-keyed property
+	 * ```
+	 */
+	setProperty<Self, K extends keyof T>(
+		this: Self,
+		key: K,
+		value: T[K],
+	): IsSingleKey<K> extends true ? BuilderWithProperty<Self, T, K> : Self;
+}
 
 /**
  * The typed abstract constructor returned by {@link CeriosAutoBuilder}. Instances
- * expose {@link AutoBuilderApi} plus {@link AutoSetters}; the static `from` and
- * `requiredTemplate` are inherited from {@link CeriosBuilder}.
+ * expose {@link AutoBuilderApi} plus {@link AutoSetters}; the static `from` seeds a builder
+ * from an existing object.
  *
  * @template T - The type being built
  */
@@ -87,12 +110,6 @@ export type AutoBuilderConstructor<T extends object> = (abstract new (
 	 * All properties count as set, so the builder is immediately buildable.
 	 */
 	from<R>(this: new (data?: Partial<T>) => R, instance: T): R & InternalBuilderBrand<T>;
-
-	/**
-	 * Optional static list of required field paths validated at runtime.
-	 * @deprecated Prefer passing required fields via the constructor or `setRequiredFields()`.
-	 */
-	requiredTemplate?: ReadonlyArray<string>;
 };
 
 /**
@@ -110,14 +127,17 @@ export type AutoBuilderConstructor<T extends object> = (abstract new (
  * - Setter values are `NonNullable`, so a derived type may strengthen an optional base
  *   property to required (the same convention a hand-written base builder uses). A shared
  *   method that sets such a strengthened property brands it as the *base* type's optional
- *   flavor, which does not count toward the derived build gate - set strengthened
- *   properties through the derived builder's own setter instead.
- * - Of the build/state API only the brand-free members whose types are covariant in TBase
- *   are visible: `buildPartial`, `buildUnsafe`, `buildWithoutCompileTimeValidation`, and
- *   `clone`/`addValidator` (in the same generic-`Self` shape the setters use, so they keep
- *   returning the concrete builder type). The validated build variants gate on a brand the
- *   base view cannot know, and members like `setRequiredFields` take types contravariant in
- *   TBase; either would reject every derived builder.
+ *   flavor, which does not count toward the derived build gate. Annotate the shared method
+ *   with `BuilderWith<this, "key">`, which brands the derived type's property, or set
+ *   strengthened properties through the derived builder's own setter.
+ * - Of the build/state API only the members every derived builder can satisfy are visible:
+ *   `buildPartial`, `buildUnsafe`, `buildWithoutCompileTimeValidation`, and `clone`,
+ *   `addValidator`, `removeRequiredProperty`, `clearOptionalProperties`, `setProperty` (in the same
+ *   generic-`Self` shape the setters use, so they keep returning the concrete builder type).
+ *   The validated build variants gate on a brand the base view cannot know, and members like
+ *   `setRequiredFields` take types contravariant in TBase; either would reject every derived
+ *   builder. `removeOptionalProperty` is left out too: a derived type that strengthens an
+ *   optional base property to required no longer accepts that key there.
  *
  * @example
  * ```typescript
@@ -145,11 +165,17 @@ export type AutoBuilderBase<TBase extends object> = abstract new (
 	...args: any[]
 ) => SetterMaps<TBase, { [K in keyof TBase]-?: NonNullable<TBase[K]> }> &
 	BuilderTargetMarker<TBase> &
-	Pick<AutoBuilderApi<TBase>, "buildPartial" | "buildUnsafe" | "buildWithoutCompileTimeValidation"> & {
+	Pick<AutoBuilderApi<TBase>, "buildPartial" | "buildUnsafe" | "buildWithoutCompileTimeValidation"> &
+	BaseViewRemovalApi<TBase> & {
 		/** Creates an independent copy of the builder with deep-cloned state. */
 		clone<Self>(this: Self): Self;
 		/** Adds a custom validator that runs during build. */
 		addValidator<Self>(this: Self, validator: (obj: Partial<TBase>) => boolean | string): Self;
+		/**
+		 * Sets one base property, typed like the setters here; see `setProperty` on the builder. For
+		 * a property without a generated setter: a symbol key, or a name like `buildProp`.
+		 */
+		setProperty: BaseViewSetProperty<TBase, keyof TBase>;
 	};
 
 /**
@@ -159,53 +185,29 @@ export type AutoBuilderBase<TBase extends object> = abstract new (
  * @internal
  */
 class AutoBuilderRuntime<T extends object> extends CeriosBuilder<T> {
-	public constructor(
-		data: Partial<T> = {},
-		initOrRequiredFields?: BuilderInit<T, Path<T>> | ReadonlyArray<Path<T>>,
-		validators?: Array<(obj: Partial<T>) => boolean | string>,
-	) {
-		// The typed shape is (data, init). An array in the second position is the deprecated
-		// CeriosBuilder's positional contract `(data, requiredFields, validators)`. Nothing in
-		// the library takes that path any more, because `instantiateBuilder` is overridden
-		// below. It stays only so untyped callers keep working, and goes away together with
-		// CeriosBuilder in the next major.
-		if (initOrRequiredFields !== undefined && !Array.isArray(initOrRequiredFields)) {
-			const init = initOrRequiredFields as BuilderInit<T, Path<T>>;
-			assertBuilderInit(init);
-			const required =
-				init.requiredFields === undefined
-					? undefined
-					: (toRequiredPaths(init.requiredFields) as ReadonlyArray<Path<T>>);
-			super(data, required, init.validators);
-		} else {
-			super(data, initOrRequiredFields as ReadonlyArray<Path<T>> | undefined, validators);
+	public constructor(data: Partial<T> = {}, init?: BuilderInit<T, Path<T>>) {
+		assertNoRemovedStatic(new.target, "requiredTemplate");
+		if (Array.isArray(init)) {
+			throwRemovedConstructorArguments(
+				"Required fields were passed as the builder's second argument. Pass them as options: new Builder(data, { requiredFields: [...] }).",
+			);
 		}
-		// The assertion drives Proxy's generic inference to `this`; without it tsc infers
-		// `object` from the handler and rejects the constructor return type (TS2409).
-		// oxlint-disable-next-line typescript/no-unnecessary-type-assertion
-		return new Proxy(this, autoSetterHandler as ProxyHandler<this>);
-	}
-
-	/**
-	 * Copy-on-write must not go through the subclass constructor. Users write
-	 * `constructor(data?) { super(data, { requiredFields: [...] }) }`, which discards the
-	 * arguments the base class passes - so a later `setRequiredFields()` would be silently
-	 * reverted to whatever the constructor hardcodes. {@link createBuilderCopy} sidesteps
-	 * user constructors while still carrying the subclass's own fields across.
-	 */
-	protected override instantiateBuilder(
-		data: Partial<T>,
-		requiredFields: ReadonlyArray<Path<T>> | ReadonlySet<string>,
-		validators: Array<(obj: Partial<T>) => boolean | string>,
-	): this {
-		return new Proxy(
-			createBuilderCopy(this, {
-				_actual: data,
-				_requiredFields: new Set<string>(requiredFields as Iterable<string>),
-				_validators: [...validators],
-			}),
-			autoSetterHandler,
-		) as this;
+		if (init !== undefined) {
+			assertBuilderInit(init);
+		}
+		super();
+		const state: BuilderState<T> = {
+			// The seed is copied: the caller keeps the object it passed in, and changing it later
+			// must not change what this builder builds. `from()` has always copied; this makes
+			// `new Builder(seed)` do the same.
+			data: deepCloneState(data),
+			requiredFields: init?.requiredFields === undefined ? undefined : new Set(toRequiredPaths(init.requiredFields)),
+			validators: [...(init?.validators ?? [])],
+		};
+		// The builder callers see is the setter proxy. Copy-on-write never runs this
+		// constructor again (see `forkBuilder`): users write `constructor(data?)`, which would
+		// drop the required fields and validators.
+		return registerBuilder(this, state);
 	}
 }
 
@@ -220,7 +222,7 @@ class AutoBuilderRuntime<T extends object> extends CeriosBuilder<T> {
  *
  * class UserBuilder extends CeriosAutoBuilder<User>() {
  *   static create(): UserBuilder { return new UserBuilder({}); }
- *   asAdmin() { return this.role("admin"); } // inferred InternalBuilderStep<this, User, "role">
+ *   asAdmin() { return this.role("admin"); } // inferred BuilderWithProperty<this, User, "role">
  * }
  *
  * const user = UserBuilder.create().id("1").name("Alice").asAdmin().build();

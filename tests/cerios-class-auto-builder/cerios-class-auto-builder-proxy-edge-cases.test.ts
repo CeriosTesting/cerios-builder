@@ -74,9 +74,23 @@ describe("CeriosClassAutoBuilder - proxy edge cases", () => {
 		expect(resolved.buildPartial()).toEqual({ id: "1" });
 	});
 
-	it("should not throw on JSON.stringify", () => {
+	it("refuses JSON.stringify, which points at a missing build()", () => {
 		const builder = SimpleBuilder.create().id("1");
-		expect(() => JSON.stringify(builder)).not.toThrow();
+		expect(() => JSON.stringify(builder)).toThrow("A builder was passed to JSON.stringify");
+		expect(JSON.stringify(builder.buildPartial())).toBe('{"id":"1"}');
+	});
+
+	it("matches only an equal builder when a test framework treats it as an asymmetric matcher", () => {
+		// Vitest, Jest, Playwright and Jasmine call `value.asymmetricMatch(other)` when it is a
+		// function and take a truthy result as "equal". A generated setter there returned a
+		// builder, so a builder passed to a matcher by mistake (a forgotten .build()) matched anything.
+		const builder = SimpleBuilder.create().id("1");
+		const asymmetricMatch = (builder as unknown as { asymmetricMatch(this: void, other: unknown): unknown })
+			.asymmetricMatch;
+
+		expect(asymmetricMatch(SimpleBuilder.create().id("1").buildPartial())).toBe(false);
+		expect(asymmetricMatch(SimpleBuilder.create().id("2"))).toBe(false);
+		expect(asymmetricMatch(SimpleBuilder.create().id("1"))).toBe(true);
 	});
 
 	it("should not throw on console.log / inspection", () => {
@@ -139,18 +153,10 @@ describe("CeriosClassAutoBuilder - proxy edge cases", () => {
 // wrong method - `createBuilder("x")` replaced the whole state with the string "x".
 // They now route through `*Prop` like any other reserved name.
 describe("CeriosClassAutoBuilder - unreserved member-name collisions", () => {
-	const collisions = [
-		"setProperty",
-		"setProperties",
-		"setNestedProperty",
-		"addToArrayProperty",
-		"createBuilder",
-		"getClassConstructor",
-		"getRequiredTemplate",
-		"validateRequiredFields",
-		"runValidators",
-		"hasOwnProperty",
-	] as const;
+	// The builder's former internal members (`createBuilder`, `getClassConstructor`, ...) are
+	// gone since 2.0; properties with those names get bare setters, see
+	// auto-builder-core-freed-names.test.ts.
+	const collisions = ["setProperty", "hasOwnProperty"] as const;
 
 	for (const name of collisions) {
 		it(`sets a data property named ${name} through ${name}Prop`, () => {

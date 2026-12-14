@@ -1,9 +1,11 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { BuildableThis } from "../../src/auto-builder-core";
+import { CeriosBuilderError } from "../../src/builder-error";
+import type { BuilderWith, BuilderWithout, InternalBuilderBrand } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import { InternalClassBrand, WritableDataProperties } from "../../src/cerios-class-builder";
-import { MissingRequiredProperties } from "../../src/types";
+import { WritableDataProperties } from "../../src/cerios-class-builder";
+import { MissingRequiredProperties, RemovedRequiredProperties } from "../../src/types";
 
 class Person {
 	name!: string;
@@ -25,12 +27,19 @@ class PersonBuilder extends CeriosClassAutoBuilder(Person) {
 	}
 }
 
-class StaticRequiredBuilder extends CeriosClassAutoBuilder(Person) {
-	static requiredDataProperties: ReadonlyArray<string> = ["name", "address.city"];
-
-	static create(): StaticRequiredBuilder {
-		return new StaticRequiredBuilder();
+class ConstructorRequiredBuilder extends CeriosClassAutoBuilder(Person) {
+	static create(): ConstructorRequiredBuilder {
+		return new ConstructorRequiredBuilder(undefined, { requiredFields: ["name", "address.city"] });
 	}
+}
+
+function captureError(fn: () => unknown): CeriosBuilderError {
+	try {
+		fn();
+	} catch (error) {
+		return error as CeriosBuilderError;
+	}
+	return expect.unreachable("should have thrown");
 }
 
 describe("CeriosClassAutoBuilder - removeOptionalProperty", () => {
@@ -62,7 +71,7 @@ describe("CeriosClassAutoBuilder - removeOptionalProperty", () => {
 
 describe("CeriosClassAutoBuilder - removeRequiredProperty", () => {
 	// The `this` type the validated build variants demand from a given builder.
-	type BuildThis<B> = BuildableThis<B, InternalClassBrand<WritableDataProperties<Person>>>;
+	type BuildThis<B> = BuildableThis<B, InternalBuilderBrand<WritableDataProperties<Person>>>;
 
 	// Builders are immutable, so every test can fork from the same complete builder.
 	const complete = PersonBuilder.create().name("John").age(30).email("j@x.io");
@@ -109,6 +118,98 @@ describe("CeriosClassAutoBuilder - removeRequiredProperty", () => {
 	});
 });
 
+describe("CeriosClassAutoBuilder - BuilderWithout", () => {
+	type BuildThis<B> = BuildableThis<B, InternalBuilderBrand<WritableDataProperties<Person>>>;
+
+	class RemovalBuilder extends CeriosClassAutoBuilder(Person) {
+		static create(): RemovalBuilder {
+			return new RemovalBuilder();
+		}
+
+		static createValid(): BuilderWith<RemovalBuilder> {
+			return RemovalBuilder.create().name("John").age(30).email("j@x.io").phone("555").address({
+				street: "Main St",
+				city: "Springfield",
+			});
+		}
+
+		withoutName(): BuilderWithout<this, "name", RemovalBuilder> {
+			return this.removeRequiredProperty("name");
+		}
+
+		withoutNameAndAge(): BuilderWithout<this, "name" | "age", RemovalBuilder> {
+			// Chained inside the class body, where the chain is typed with only the last removal;
+			// the annotation still accepts it and lists both keys to callers.
+			return this.removeRequiredProperty("name").removeRequiredProperty("age");
+		}
+
+		withoutEmail(): BuilderWithout<this, "email", RemovalBuilder> {
+			return this.removeOptionalProperty("email");
+		}
+
+		withoutNameAndEmail(): BuilderWithout<this, "name" | "email", RemovalBuilder> {
+			return this.removeOptionalProperty("email").removeRequiredProperty("name");
+		}
+
+		// @ts-expect-error - "nickname" is not a property of Person
+		withoutNickname(): BuilderWithout<this, "nickname", RemovalBuilder> {
+			return this;
+		}
+	}
+
+	const valid = RemovalBuilder.createValid();
+
+	it("describes exactly what removeRequiredProperty returns", () => {
+		expectTypeOf<BuilderWithout<RemovalBuilder, "name">>().toEqualTypeOf<
+			RemovalBuilder & RemovedRequiredProperties<"name">
+		>();
+		expectTypeOf(valid.withoutName()).toEqualTypeOf(valid.removeRequiredProperty("name"));
+	});
+
+	it("blocks the checked build variants for a removed required data property", () => {
+		const without = valid.withoutName();
+
+		expectTypeOf<BuildThis<typeof without>>().toEqualTypeOf<MissingRequiredProperties<"name">>();
+		// @ts-expect-error - name was removed
+		without.build();
+		expect(without.buildUnsafe()).toBeInstanceOf(Person);
+		expect(without.buildUnsafe().name).toBeUndefined();
+	});
+
+	it("lists every removed required data property", () => {
+		const without = valid.withoutNameAndAge();
+
+		expectTypeOf<BuildThis<typeof without>>().toEqualTypeOf<MissingRequiredProperties<"name" | "age">>();
+		expect(without.buildPartial()).toEqual({
+			email: "j@x.io",
+			phone: "555",
+			address: { street: "Main St", city: "Springfield" },
+		});
+	});
+
+	it("keeps an explicit key type argument working on removeRequiredProperty", () => {
+		const without = valid.removeRequiredProperty<"name">("name");
+
+		expectTypeOf(without).toEqualTypeOf<typeof valid & RemovedRequiredProperties<"name">>();
+	});
+
+	it("keeps build() available when only optional data properties are removed", () => {
+		expectTypeOf(valid.withoutEmail()).toEqualTypeOf<typeof valid>();
+		expect(valid.withoutEmail().build().email).toBeUndefined();
+	});
+
+	it("lists only the required data properties of a mixed removal", () => {
+		const without = valid.withoutNameAndEmail();
+
+		expectTypeOf<BuildThis<typeof without>>().toEqualTypeOf<MissingRequiredProperties<"name">>();
+		expect(without.buildPartial()).toEqual({
+			age: 30,
+			phone: "555",
+			address: { street: "Main St", city: "Springfield" },
+		});
+	});
+});
+
 describe("CeriosClassAutoBuilder - clearOptionalProperties", () => {
 	it("keeps root required properties and clears the rest", () => {
 		const builder = PersonBuilder.create()
@@ -122,10 +223,37 @@ describe("CeriosClassAutoBuilder - clearOptionalProperties", () => {
 		expect(builder.buildPartial()).toEqual({ name: "John", age: 30 });
 	});
 
-	it("clears everything when no required fields are configured", () => {
-		const builder = PersonBuilder.create().name("John").email("j@x.io").clearOptionalProperties();
+	// "Required" means the configured required fields: types do not exist at runtime. Without
+	// them the call would clear everything while build() still compiles, so it refuses.
+	it("throws when no required fields are configured", () => {
+		const builder = PersonBuilder.create().name("John").age(30).email("j@x.io");
+
+		const error = captureError(() => builder.clearOptionalProperties());
+		expect(error).toBeInstanceOf(CeriosBuilderError);
+		expect(error.code).toBe("REQUIRED_FIELDS_NOT_CONFIGURED");
+		expect(error.message).toContain("clearOptionalProperties()");
+		expect(error.message).toContain("setRequiredFields()");
+		expect(error.missingFields).toEqual([]);
+		expect(error.validationErrors).toEqual([]);
+	});
+
+	it("clears everything when the required fields are configured as an empty list", () => {
+		const builder = PersonBuilder.create().setRequiredFields([]).name("John").email("j@x.io").clearOptionalProperties();
 
 		expect(builder.buildPartial()).toEqual({});
+	});
+
+	it("keeps the configured required fields through later setters and removals", () => {
+		const builder = PersonBuilder.create()
+			.setRequiredFields(["name"])
+			.name("John")
+			.email("j@x.io")
+			.removeOptionalProperty("email")
+			.age(30)
+			.clone()
+			.clearOptionalProperties();
+
+		expect(builder.buildPartial()).toEqual({ name: "John" });
 	});
 
 	// A required path may point inside a nested object. The root has to survive, otherwise
@@ -144,8 +272,8 @@ describe("CeriosClassAutoBuilder - clearOptionalProperties", () => {
 		});
 	});
 
-	it("preserves a nested required root supplied via static requiredDataProperties", () => {
-		const builder = StaticRequiredBuilder.create()
+	it("preserves a nested required root supplied through the constructor options", () => {
+		const builder = ConstructorRequiredBuilder.create()
 			.name("John")
 			.address({ street: "Main St", city: "Springfield" })
 			.email("j@x.io")

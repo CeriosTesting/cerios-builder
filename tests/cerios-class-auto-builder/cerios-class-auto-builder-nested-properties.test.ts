@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import type { BuilderWith } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import { ClassBuilderStep } from "../../src/cerios-class-builder";
 
 class Person {
 	name!: string;
@@ -26,13 +26,13 @@ class PersonBuilder extends CeriosClassAutoBuilder(Person) {
 
 	// The supported replacement for the removed addToArrayProperty helper: a custom
 	// method that rebuilds the array through the root setter.
-	addHobby(hobby: string): ClassBuilderStep<this, Person, "hobbies"> {
+	addHobby(hobby: string): BuilderWith<this, "hobbies", PersonBuilder> {
 		return this.hobbies([...(this.buildPartial().hobbies ?? []), hobby]);
 	}
 
 	// The supported replacement for the removed setNestedProperty helper: a custom
 	// method that replaces the root data property with an updated whole value.
-	inCity(city: string): ClassBuilderStep<this, Person, "address"> {
+	inCity(city: string): BuilderWith<this, "address", PersonBuilder> {
 		const address = this.buildPartial().address ?? { street: "", city: "" };
 		return this.address({ ...address, city });
 	}
@@ -50,8 +50,6 @@ describe("CeriosClassAutoBuilder - no fine-grained mutation helpers", () => {
 		builder.setNestedProperty("address.city", "Springfield");
 		// @ts-expect-error - addToArrayProperty is not part of the auto-builder API
 		builder.addToArrayProperty("hobbies", "chess");
-		// @ts-expect-error - setProperty is not part of the auto-builder API
-		builder.setProperty("name", "Jane");
 		// @ts-expect-error - setProperties is not part of the auto-builder API
 		builder.setProperties({ name: "Jane" });
 

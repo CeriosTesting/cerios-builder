@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { BuildableThis } from "../../src/auto-builder-core";
+import { BuildableThis, RequiredPropertiesNotSet } from "../../src/auto-builder-core";
 import { AutoSetters, CeriosAutoBuilder } from "../../src/cerios-auto-builder";
-import { BuilderStep, BuilderWith, InternalBuilderBrand } from "../../src/cerios-builder";
+import { BuilderWith, InternalBuilderBrand } from "../../src/cerios-builder";
 import { MissingRequiredProperties } from "../../src/types";
 
 type User = {
@@ -25,7 +25,7 @@ class AdminUserBuilder extends CeriosAutoBuilder<User>() {
 	static create(): AdminUserBuilder {
 		return new AdminUserBuilder({});
 	}
-	asAdmin(): BuilderStep<this, User, "role"> {
+	asAdmin(): BuilderWith<this, "role", UserBuilder> {
 		return this.role("admin");
 	}
 
@@ -102,11 +102,11 @@ describe("CeriosAutoBuilder - compile-time safety", () => {
 		expect(wrong.buildPartial()).toEqual({ id: 123 });
 	});
 
-	it("hides the protected setProperty helper", () => {
-		// @ts-expect-error - setProperty is not part of the auto-builder API
-		UserBuilder.create().setProperty("id", "1");
+	it("types setProperty like the generated setters", () => {
+		// @ts-expect-error - id is a string
+		UserBuilder.create().setProperty("id", 1);
 
-		expect(UserBuilder.create().id("1").buildPartial()).toEqual({ id: "1" });
+		expect(UserBuilder.create().setProperty("id", "1").buildPartial()).toEqual({ id: "1" });
 	});
 
 	it("routes reserved-name properties to *Prop and tracks the brand", () => {
@@ -158,6 +158,9 @@ describe("CeriosAutoBuilder - compile-time safety", () => {
 });
 
 describe("CeriosAutoBuilder - build() compile error", () => {
+	// True only when A and B are the very same type, even while still generic.
+	type IsIdentical<A, B> = (<V>() => V extends A ? 1 : 2) extends <V>() => V extends B ? 1 : 2 ? true : false;
+
 	// The `this` type the validated build variants demand from a given builder. When it is
 	// MissingRequiredProperties<...>, the compile error reads
 	// "... is not assignable to method's 'this' of type 'MissingRequiredProperties<"name" | "role">'".
@@ -172,6 +175,24 @@ describe("CeriosAutoBuilder - build() compile error", () => {
 		expectTypeOf<BuildThis<typeof idOnly>>().toEqualTypeOf<MissingRequiredProperties<"name" | "role">>();
 		expectTypeOf<BuildThis<typeof complete>>().toEqualTypeOf<typeof complete>();
 		expect(complete.build()).toEqual({ id: "1", name: "n", role: "r" });
+	});
+
+	it("names the required properties for `this` inside a builder's own method", () => {
+		// For a still-generic receiver (`this` in a method) TypeScript cannot tell which
+		// properties the caller set, so the check stays unresolved. It must still print the
+		// property names - "RequiredPropertiesNotSet<"id" | "name" | "role", this, ...>" -
+		// rather than a raw conditional the editor truncates to "... | ... | ...".
+		function probe<S extends UserBuilder>(builder: S): S {
+			// expectTypeOf cannot compare unresolved generic types; this identity check can.
+			const same: IsIdentical<
+				BuildThis<S>,
+				RequiredPropertiesNotSet<"id" | "name" | "role", S, InternalBuilderBrand<User>>
+			> = true;
+			expect(same).toBe(true);
+			return builder;
+		}
+
+		expect(probe(UserBuilder.create()).buildPartial()).toEqual({});
 	});
 
 	it("keeps build() working on `this` inside a builder's own method", () => {
@@ -227,11 +248,15 @@ describe("CeriosAutoBuilder - generated setter shape", () => {
 		>();
 	});
 
-	it("generates no setter for numeric or symbol keys", () => {
+	it("generates a setter for a numeric key, and none for a symbol key", () => {
 		const tag = Symbol("tag");
 		type Odd = { 0: string; [tag]: string; label: string };
 
-		expectTypeOf<keyof AutoSetters<Odd>>().toEqualTypeOf<"label">();
+		// A numeric key used to get no setter, while build() still demanded it - a required
+		// numeric key could then never be satisfied through setters. Symbols stay excluded:
+		// the proxy forwards them to the builder itself.
+		expectTypeOf<keyof AutoSetters<Odd>>().toEqualTypeOf<0 | "label">();
+		expectTypeOf<Parameters<AutoSetters<Odd>[0]>[0]>().toEqualTypeOf<string>();
 	});
 
 	it("supports a union target, with setters for the common keys", () => {

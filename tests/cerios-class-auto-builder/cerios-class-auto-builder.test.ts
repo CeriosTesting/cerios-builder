@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import type { BuilderWith } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder } from "../../src/cerios-class-auto-builder";
-import { ClassBuilderStep } from "../../src/cerios-class-builder";
 
 class Person {
 	name!: string;
@@ -37,7 +37,7 @@ class PersonBuilder extends CeriosClassAutoBuilder(Person) {
 	}
 
 	// Custom method mixing with auto setters; explicit return type.
-	adult(): ClassBuilderStep<this, Person, "age"> {
+	adult(): BuilderWith<this, "age", PersonBuilder> {
 		return this.age(18);
 	}
 }

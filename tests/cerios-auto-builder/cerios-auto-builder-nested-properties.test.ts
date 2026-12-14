@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
-import { BuilderStep } from "../../src/cerios-builder";
+import { BuilderWith } from "../../src/cerios-builder";
 
 type Person = {
 	name: string;
@@ -16,20 +16,20 @@ class PersonBuilder extends CeriosAutoBuilder<Person>() {
 
 	// The supported replacement for the removed addToArrayProperty helper: a custom
 	// method that rebuilds the array through the root setter.
-	addHobby(hobby: string): BuilderStep<this, Person, "hobbies"> {
+	addHobby(hobby: string): BuilderWith<this, "hobbies", PersonBuilder> {
 		return this.hobbies([...(this.buildPartial().hobbies ?? []), hobby]);
 	}
 
 	// The supported replacement for the removed setNestedProperty helper: a custom
 	// method that replaces the root property with an updated whole value.
-	inCity(city: string): BuilderStep<this, Person, "address"> {
+	inCity(city: string): BuilderWith<this, "address", PersonBuilder> {
 		const address = this.buildPartial().address ?? { street: "", city: "" };
 		return this.address({ ...address, city });
 	}
 }
 
 // An auto builder exposes only whole-root-property setters. The dot-path and array-append
-// helpers of the deprecated base builders are intentionally not part of its API: nested
+// helpers of the removed base builders are intentionally not part of its API: nested
 // structures are composed with custom methods or a director coordinating multiple builders.
 describe("CeriosAutoBuilder - no fine-grained mutation helpers", () => {
 	it("hides every fine-grained mutation helper at the type level", () => {
@@ -39,8 +39,6 @@ describe("CeriosAutoBuilder - no fine-grained mutation helpers", () => {
 		builder.setNestedProperty("address.city", "Springfield");
 		// @ts-expect-error - addToArrayProperty is not part of the auto-builder API
 		builder.addToArrayProperty("hobbies", "chess");
-		// @ts-expect-error - setProperty is not part of the auto-builder API
-		builder.setProperty("name", "Jane");
 		// @ts-expect-error - setProperties is not part of the auto-builder API
 		builder.setProperties({ name: "Jane" });
 

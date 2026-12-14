@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { CeriosAutoBuilder } from "../../src/cerios-auto-builder";
 import { BuilderComposerFromFactory, BuilderWith } from "../../src/cerios-builder";
 
-// The deep structure the deprecated builders addressed with setNestedProperty dot-paths.
+// The deep structure the 1.x hand-written builders addressed with setNestedProperty dot-paths.
 // With auto builders, each level gets its own small builder and a director owns the recipe
 // for assembling them - same end result, but every level is compile-time checked and
 // reusable on its own. This file is the runnable version of the director example in
@@ -92,7 +92,7 @@ class OrderRequestDirector {
 }
 
 describe("Director pattern - composing nested objects from multiple auto builders", () => {
-	it("assembles a deep structure without setNestedProperty", () => {
+	it("assembles a deep structure without dot-path writes", () => {
 		const order = OrderRequestDirector.standardOrder({
 			customerId: "CUST-001",
 			totalAmount: 299.99,

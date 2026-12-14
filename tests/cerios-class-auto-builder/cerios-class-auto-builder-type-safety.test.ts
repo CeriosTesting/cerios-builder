@@ -1,13 +1,9 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { BuildableThis } from "../../src/auto-builder-core";
+import { BuildableThis, RequiredPropertiesNotSet } from "../../src/auto-builder-core";
+import type { BuilderWith, InternalBuilderBrand } from "../../src/cerios-builder";
 import { CeriosClassAutoBuilder, ClassAutoSetters } from "../../src/cerios-class-auto-builder";
-import {
-	ClassBuilderStep,
-	ClassBuilderWith,
-	InternalClassBrand,
-	WritableDataProperties,
-} from "../../src/cerios-class-builder";
+import { WritableDataProperties } from "../../src/cerios-class-builder";
 import { MissingRequiredProperties } from "../../src/types";
 
 class Person {
@@ -180,15 +176,13 @@ describe("CeriosClassAutoBuilder - compile-time safety", () => {
 		expect(incomplete.buildPartial()).toEqual({ name: "John" });
 	});
 
-	it("hides the protected setProperty and setProperties helpers", () => {
-		// @ts-expect-error - setProperty is not part of the class auto-builder API
-		const viaSetProperty = PersonBuilder.create().setProperty("name", "John");
-		// @ts-expect-error - setProperties is not part of the class auto-builder API
-		const viaSetProperties = PersonBuilder.create().setProperties({ name: "John" });
+	it("types setProperty like the generated setters and has no setProperties", () => {
+		// @ts-expect-error - name is a string
+		PersonBuilder.create().setProperty("name", 1);
+		// @ts-expect-error - setProperties was removed in 2.0
+		PersonBuilder.create().setProperties({ name: "John" });
 
-		// Hidden at compile time only - the protected members still exist at runtime.
-		expect(viaSetProperty).toBeDefined();
-		expect(viaSetProperties).toBeDefined();
+		expect(PersonBuilder.create().setProperty("name", "John").buildPartial()).toEqual({ name: "John" });
 	});
 
 	it("keeps a fully-set builder assignable to the plain subclass type", () => {
@@ -203,7 +197,7 @@ describe("CeriosClassAutoBuilder - compile-time safety", () => {
 				return new TrimmedBuilder();
 			}
 
-			trimmedName(value: string): ClassBuilderStep<this, Person, "name"> {
+			trimmedName(value: string): BuilderWith<this, "name", TrimmedBuilder> {
 				return this.name(value.trim());
 			}
 		}
@@ -211,13 +205,13 @@ describe("CeriosClassAutoBuilder - compile-time safety", () => {
 		expect(TrimmedBuilder.create().trimmedName("  John  ").age(30).build().name).toBe("John");
 	});
 
-	it("allows ClassBuilderWith<this, K1 | K2> for an instance method chaining two setters (issue #10)", () => {
+	it("allows BuilderWith<this, K1 | K2> for an instance method chaining two setters (issue #10)", () => {
 		class LabeledBuilder extends CeriosClassAutoBuilder(Person) {
 			static create(): LabeledBuilder {
 				return new LabeledBuilder();
 			}
 
-			setNameAndAge(name: string, age: number): ClassBuilderWith<this, "name" | "age"> {
+			setNameAndAge(name: string, age: number): BuilderWith<this, "name" | "age"> {
 				return this.name(name).age(age);
 			}
 		}
@@ -226,10 +220,11 @@ describe("CeriosClassAutoBuilder - compile-time safety", () => {
 		expect(person).toEqual(new Person({ name: "Alice", age: 40 }));
 	});
 
-	it("takes exactly one argument - the excluded-keys parameter is gone", () => {
+	it("rejects a list of excluded keys - that parameter is gone", () => {
 		// @ts-expect-error - the factory no longer takes an excluded-keys argument
-		const base = CeriosClassAutoBuilder(Person, ["name"]);
-		expect(base).toBeDefined();
+		expect(() => CeriosClassAutoBuilder(Person, ["name"])).toThrow(
+			expect.objectContaining({ code: "INVALID_OPTIONS", message: expect.stringContaining("received an array") }),
+		);
 	});
 
 	it("builds an all-optional class without any setter call", () => {
@@ -257,8 +252,11 @@ describe("CeriosClassAutoBuilder - compile-time safety", () => {
 });
 
 describe("CeriosClassAutoBuilder - build() compile error", () => {
+	// True only when A and B are the very same type, even while still generic.
+	type IsIdentical<A, B> = (<V>() => V extends A ? 1 : 2) extends <V>() => V extends B ? 1 : 2 ? true : false;
+
 	// The `this` type the validated build variants demand from a given builder.
-	type BuildThis<B> = BuildableThis<B, InternalClassBrand<WritableDataProperties<Person>>>;
+	type BuildThis<B> = BuildableThis<B, InternalBuilderBrand<WritableDataProperties<Person>>>;
 
 	it("names exactly the required data properties that are not set", () => {
 		const nameOnly = PersonBuilder.create().name("John");
@@ -267,6 +265,20 @@ describe("CeriosClassAutoBuilder - build() compile error", () => {
 		expectTypeOf<BuildThis<typeof nameOnly>>().toEqualTypeOf<MissingRequiredProperties<"age">>();
 		expectTypeOf<BuildThis<typeof complete>>().toEqualTypeOf<typeof complete>();
 		expect(complete.build()).toBeInstanceOf(Person);
+	});
+
+	it("names the required data properties for `this` inside a builder's own method", () => {
+		function probe<S extends PersonBuilder>(builder: S): S {
+			// expectTypeOf cannot compare unresolved generic types; this identity check can.
+			const same: IsIdentical<
+				BuildThis<S>,
+				RequiredPropertiesNotSet<"name" | "age", S, InternalBuilderBrand<WritableDataProperties<Person>>>
+			> = true;
+			expect(same).toBe(true);
+			return builder;
+		}
+
+		expect(probe(PersonBuilder.create()).buildPartial()).toEqual({});
 	});
 
 	it("keeps build() working on `this` inside a builder's own method", () => {
